@@ -164,7 +164,7 @@ public sealed class UpdateDialog : Window
     readonly ProgressBar bar=new(){Height=12,Minimum=0,Maximum=100,IsIndeterminate=true};
     readonly TextBlock status=new(){Text="Connecting to GitHub…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
     readonly Button button=new(){Content="Cancel",Padding=new Thickness(12,7),HorizontalAlignment=HorizontalAlignment.Right};
-    bool ready,applying;
+    bool ready,applying,failed,finished;
     string? file,hash;
     public bool RestartRequested {get;private set;}
     public UpdateDialog(Window owner,NativeRelease release)
@@ -174,19 +174,19 @@ public sealed class UpdateDialog : Window
         p.Children.Add(new TextBlock{Text="Universal Server Manager "+release.Tag,FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         p.Children.Add(new TextBlock{Text="Your settings and servers will be preserved. Downloading the new Windows executable.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         p.Children.Add(bar);p.Children.Add(status);p.Children.Add(button);
-        button.Click+=(_,_)=>{if(!ready){cancel.Cancel();button.IsEnabled=false;status.Text="Cancelling…";}else{try{NativeUpdater.StartReplacement(file!,hash!);applying=true;RestartRequested=true;DialogResult=true;}catch(Exception e){status.Text=e.Message;}}};
-        Closing+=(_,e)=>{if(!ready&&!cancel.IsCancellationRequested){cancel.Cancel();e.Cancel=true;}else if(!applying&&file!=null){try{File.Delete(file);}catch{}}};
+        button.Click+=(_,_)=>{if(failed){Close();return;}if(!ready){cancel.Cancel();button.IsEnabled=false;status.Text="Cancelling…";}else{try{NativeUpdater.StartReplacement(file!,hash!);applying=true;RestartRequested=true;DialogResult=true;}catch(Exception e){status.Text=e.Message;}}};
+        Closing+=(_,e)=>{if(!finished){cancel.Cancel();e.Cancel=true;}else if(!applying&&file!=null){try{File.Delete(file);}catch{}}};
         Loaded+=async(_,_)=>await Begin();
     }
     async Task Begin()
     {
         try
         {
-            var progress=new Progress<DownloadProgress>(p=>{bar.IsIndeterminate=false;bar.Value=p.Received*100.0/p.Total;status.Text=$"{bar.Value:0}% · {p.Received/1048576.0:0.0} / {p.Total/1048576.0:0.0} MB";});
+            var progress=new Progress<DownloadProgress>(p=>{if(ready||finished)return;bar.IsIndeterminate=false;bar.Value=p.Received*100.0/p.Total;status.Text=$"{bar.Value:0}% · {p.Received/1048576.0:0.0} / {p.Total/1048576.0:0.0} MB";});
             var result=await NativeUpdater.DownloadAsync(release,progress,cancel.Token);
-            file=result.File;hash=result.Hash;ready=true;bar.IsIndeterminate=false;bar.Value=100;status.Text="Download verified. Ready to install and restart.";button.Content="Restart and update";button.IsEnabled=true;
+            file=result.File;hash=result.Hash;ready=true;finished=true;bar.IsIndeterminate=false;bar.Value=100;status.Text="Download verified. Ready to install and restart.";button.Content="Restart and update";button.IsEnabled=true;
         }
-        catch(OperationCanceledException){DialogResult=false;}
-        catch(Exception e){ready=true;bar.IsIndeterminate=false;status.Text=e.Message;button.Content="Close";button.IsEnabled=true;button.Click+=(_,_)=>Close();}
+        catch(OperationCanceledException){finished=true;DialogResult=false;}
+        catch(Exception e){finished=true;ready=true;failed=true;bar.IsIndeterminate=false;status.Text=e.Message;button.Content="Close";button.IsEnabled=true;}
     }
 }
