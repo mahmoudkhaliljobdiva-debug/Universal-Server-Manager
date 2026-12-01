@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 namespace UniversalServerManager;
 
 public sealed record NativeRelease(Version Version, string Tag, long ExeId, long Size, long HashId);
@@ -35,7 +36,7 @@ public static class NativeUpdater
             return token;
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch{throw new InvalidOperationException("For this private repository, install GitHub CLI and run gh auth login with your authorized GitHub account. No token is stored by this app.");}
+        catch{throw new InvalidOperationException("Update access is not configured. Ask your administrator to configure the authorized GitHub CLI session on this PC. No token is stored by this app.");}
     }
     static async Task<HttpResponseMessage> Get(string endpoint,string token,string accept,CancellationToken ct)
     {
@@ -45,7 +46,7 @@ public static class NativeUpdater
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.Add("X-GitHub-Api-Version","2022-11-28");
         var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
-        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new InvalidOperationException("GitHub update service returned HTTP "+status+". Check account access and network.");}
+        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new InvalidOperationException("Update service returned HTTP "+status+". Check account access and network.");}
         if(response.RequestMessage?.RequestUri?.Scheme!="https"){response.Dispose();throw new InvalidOperationException("Insecure redirect rejected.");}
         return response;
     }
@@ -162,14 +163,14 @@ public sealed class UpdateDialog : Window
     readonly NativeRelease release;
     readonly CancellationTokenSource cancel=new();
     readonly ProgressBar bar=new(){Height=12,Minimum=0,Maximum=100,IsIndeterminate=true};
-    readonly TextBlock status=new(){Text="Connecting to GitHub…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
-    readonly Button button=new(){Content="Cancel",Padding=new Thickness(12,7),HorizontalAlignment=HorizontalAlignment.Right};
+    readonly TextBlock status=new(){Text="Connecting to update service…",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
+    readonly Button button=new(){Content="Cancel",Padding=new Thickness(12,7,12,7),HorizontalAlignment=HorizontalAlignment.Right};
     bool ready,applying,failed,finished;
     string? file,hash;
     public bool RestartRequested {get;private set;}
     public UpdateDialog(Window owner,NativeRelease release)
     {
-        this.release=release;Owner=owner;Title="Update available";Width=460;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        this.release=release;Owner=owner;Title="Application update";Width=460;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var p=new StackPanel{Margin=new Thickness(24)};Content=p;
         p.Children.Add(new TextBlock{Text="Universal Server Manager "+release.Tag,FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         p.Children.Add(new TextBlock{Text="Your settings and servers will be preserved. Downloading the new Windows executable.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
@@ -182,9 +183,9 @@ public sealed class UpdateDialog : Window
     {
         try
         {
-            var progress=new Progress<DownloadProgress>(p=>{if(ready||finished)return;bar.IsIndeterminate=false;bar.Value=p.Received*100.0/p.Total;status.Text=$"{bar.Value:0}% · {p.Received/1048576.0:0.0} / {p.Total/1048576.0:0.0} MB";});
+            var progress=new Progress<DownloadProgress>(p=>{if(ready||finished)return;bar.IsIndeterminate=false;double percent=p.Received*100.0/p.Total;bar.BeginAnimation(ProgressBar.ValueProperty,new DoubleAnimation(percent,TimeSpan.FromMilliseconds(140)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});status.Text=$"{percent:0.0}% · {p.Received/1048576.0:0.0} / {p.Total/1048576.0:0.0} MB";});
             var result=await NativeUpdater.DownloadAsync(release,progress,cancel.Token);
-            file=result.File;hash=result.Hash;ready=true;finished=true;bar.IsIndeterminate=false;bar.Value=100;status.Text="Download verified. Ready to install and restart.";button.Content="Restart and update";button.IsEnabled=true;
+            file=result.File;hash=result.Hash;ready=true;finished=true;bar.IsIndeterminate=false;bar.BeginAnimation(ProgressBar.ValueProperty,null);bar.Value=100;status.Text="Download verified. Ready to install and restart.";button.Content="Restart and update";button.IsEnabled=true;
         }
         catch(OperationCanceledException){finished=true;DialogResult=false;}
         catch(Exception e){finished=true;ready=true;failed=true;bar.IsIndeterminate=false;status.Text=e.Message;button.Content="Close";button.IsEnabled=true;}
