@@ -18,6 +18,10 @@ public sealed class MainWindow : Window
     readonly HashSet<string> running = new();
     readonly SemaphoreSlim slots = new(5);
     bool refreshing;
+    bool checkingUpdate, installingUpdate;
+    NativeRelease? availableUpdate;
+    readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
+    readonly Button updateButton = new() { Content = "Check for updates" };
     bool demo;
     string page = "Overview", search = "", filter = "All", lastOutput = "";
     string? target;
@@ -42,8 +46,8 @@ public sealed class MainWindow : Window
         var header = new StackPanel { Margin = new Thickness(24,18,24,12) };
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
         var title = new DockPanel();
-        var update = Button("Check for updates", () => Open("https://github.com/mahmoudkhaliljobdiva-debug/Universal-Server-Manager/releases"));
-        DockPanel.SetDock(update,Dock.Right); title.Children.Add(update);
+        updateButton.Click += async (_,_) => await UpdateClicked();
+        DockPanel.SetDock(updateButton,Dock.Right); title.Children.Add(updateButton);
         var titleText = new StackPanel();
         titleText.Children.Add(Text("Universal Server Manager",23,true));
         titleText.Children.Add(Text("Infrastructure monitoring & maintenance · Native WPF · " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
@@ -56,7 +60,9 @@ public sealed class MainWindow : Window
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(24,0,24,24), Content=body };
         root.Children.Add(scroll);
         timer.Tick += async (_,_) => await RefreshAll();
-        Closed += (_,_) => { timer.Stop(); closing.Cancel(); };
+        Loaded += async (_,_) => { updateTimer.Start(); await CheckUpdate(false); };
+        updateTimer.Tick += async (_,_) => await CheckUpdate(false);
+        Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); closing.Cancel(); };
         Render();
     }
     static TextBlock Text(string text,double size=14,bool bold=false,Brush? color=null) => new(){Text=text, FontSize=size, FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, Foreground=color??Ink, TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center};
@@ -179,12 +185,12 @@ public sealed class MainWindow : Window
     {p.Children.Add(new TextBox{Text=string.IsNullOrEmpty(output)?"No command executed yet.":output,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=12,Background=Brush("#18212F"),Foreground=Brushes.White,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,AcceptsReturn=true});}
     async Task RefreshAll()
     {
-        if(refreshing)return;refreshing=true;
+        if(refreshing||installingUpdate)return;refreshing=true;
         try{await Task.WhenAll(Data.Servers.ToArray().Select(s=>Run(s,"health")));}finally{refreshing=false;Render();}
     }
     async Task Run(Server s,string a)
     {
-        if(closing.IsCancellationRequested||running.Contains(s.Id))return;
+        if(closing.IsCancellationRequested||installingUpdate||running.Contains(s.Id))return;
         if(a=="prune"&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
         try
@@ -240,8 +246,40 @@ public sealed class MainWindow : Window
         var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());
         p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}Data.Warning=a;Data.Critical=b;Save();message.Text="Settings saved.";}));
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
-        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Sign into GitHub to download updates for this private repository. Close the app before replacing its EXE. Local server settings are preserved.");
+        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes using your authorized GitHub CLI login. Local server settings are preserved.");
+        updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
         updates.Children.Add(Button("Open GitHub Releases",()=>Open("https://github.com/mahmoudkhaliljobdiva-debug/Universal-Server-Manager/releases")));
+    }
+    async Task CheckUpdate(bool interactive)
+    {
+        if(checkingUpdate||installingUpdate||closing.IsCancellationRequested)return;
+        checkingUpdate=true;updateButton.IsEnabled=false;
+        try
+        {
+            availableUpdate=await NativeUpdater.CheckAsync(closing.Token);
+            updateButton.Content=availableUpdate==null?"Check for updates":"Update available · "+availableUpdate.Tag;
+            updateButton.Background=availableUpdate==null?Brushes.White:Brush("#DCFCE7");
+            if(interactive)message.Text=availableUpdate==null?"You are using the latest available native version.":"New version "+availableUpdate.Tag+" is available.";
+        }
+        catch(OperationCanceledException) when(closing.IsCancellationRequested){}
+        catch(Exception e){if(interactive)message.Text=e.Message;}
+        finally{checkingUpdate=false;updateButton.IsEnabled=true;}
+    }
+    async Task UpdateClicked()
+    {
+        if(installingUpdate||checkingUpdate)return;
+        if(availableUpdate==null)await CheckUpdate(true);
+        if(availableUpdate==null||closing.IsCancellationRequested)return;
+        if(running.Count>0||refreshing){message.Text="Wait for server operations to finish before updating.";return;}
+        if(MessageBox.Show(this,"Download "+availableUpdate.Tag+" from GitHub? You can cancel the download, or install and restart once verified.","Application update",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        installingUpdate=true;bool monitoring=timer.IsEnabled;timer.Stop();updateTimer.Stop();
+        try
+        {
+            var dialog=new UpdateDialog(this,availableUpdate);
+            dialog.ShowDialog();
+            if(dialog.RestartRequested){Close();return;}
+        }
+        finally{installingUpdate=false;if(!closing.IsCancellationRequested){if(monitoring)timer.Start();updateTimer.Start();}}
     }
     void Save(){try{store.Save();}catch(Exception ex){message.Text="Unable to save settings: "+ex.Message;}}
     void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch(Exception ex){message.Text=ex.Message;}}
