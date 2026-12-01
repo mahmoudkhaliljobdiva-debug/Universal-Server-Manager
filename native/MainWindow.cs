@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -246,9 +245,8 @@ public sealed class MainWindow : Window
         var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());
         p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}Data.Warning=a;Data.Critical=b;Save();message.Text="Settings saved.";}));
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
-        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes using your authorized GitHub CLI login. Local server settings are preserved.");
+        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Downloads and installation take place inside the application. Local server settings are preserved.");
         updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
-        updates.Children.Add(Button("Open GitHub Releases",()=>Open("https://github.com/mahmoudkhaliljobdiva-debug/Universal-Server-Manager/releases")));
     }
     async Task CheckUpdate(bool interactive)
     {
@@ -257,21 +255,20 @@ public sealed class MainWindow : Window
         try
         {
             availableUpdate=await NativeUpdater.CheckAsync(closing.Token);
-            updateButton.Content=availableUpdate==null?"Check for updates":"Update available · "+availableUpdate.Tag;
+            updateButton.Content=availableUpdate==null?"Check for updates":"Update available · "+availableUpdate.Version.ToString(3);
             updateButton.Background=availableUpdate==null?Brushes.White:Brush("#DCFCE7");
-            if(interactive)message.Text=availableUpdate==null?"You are using the latest available native version.":"New version "+availableUpdate.Tag+" is available.";
+            if(interactive)message.Text=availableUpdate==null?"You are using the latest available native version.":"New version "+availableUpdate.Version.ToString(3)+" is available.";
         }
         catch(OperationCanceledException) when(closing.IsCancellationRequested){}
-        catch(Exception e){if(interactive)message.Text=e.Message;}
+        catch(Exception e){availableUpdate=null;updateButton.Content="Check for updates";updateButton.Background=Brushes.White;if(interactive)message.Text=e.Message;}
         finally{checkingUpdate=false;updateButton.IsEnabled=true;}
     }
     async Task UpdateClicked()
     {
         if(installingUpdate||checkingUpdate)return;
-        if(availableUpdate==null)await CheckUpdate(true);
+        await CheckUpdate(true);
         if(availableUpdate==null||closing.IsCancellationRequested)return;
         if(running.Count>0||refreshing){message.Text="Wait for server operations to finish before updating.";return;}
-        if(MessageBox.Show(this,"Download "+availableUpdate.Tag+" from GitHub? You can cancel the download, or install and restart once verified.","Application update",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         installingUpdate=true;bool monitoring=timer.IsEnabled;timer.Stop();updateTimer.Stop();
         try
         {
@@ -282,5 +279,4 @@ public sealed class MainWindow : Window
         finally{installingUpdate=false;if(!closing.IsCancellationRequested){if(monitoring)timer.Start();updateTimer.Start();}}
     }
     void Save(){try{store.Save();}catch(Exception ex){message.Text="Unable to save settings: "+ex.Message;}}
-    void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch(Exception ex){message.Text=ex.Message;}}
 }
