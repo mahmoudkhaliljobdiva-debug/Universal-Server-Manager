@@ -1,0 +1,248 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+namespace UniversalServerManager;
+
+public sealed class MainWindow : Window
+{
+    readonly StateStore store;
+    State Data => store.Data;
+    readonly IServerAdapter adapter = new LinuxAdapter();
+    readonly StackPanel body = new();
+    readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMinutes(15) };
+    readonly CancellationTokenSource closing = new();
+    readonly HashSet<string> running = new();
+    readonly SemaphoreSlim slots = new(5);
+    bool refreshing;
+    bool demo;
+    string page = "Overview", search = "", filter = "All", lastOutput = "";
+    string? target;
+    string action = "health";
+    static readonly string[] Environments = ["Development", "Testing", "Staging", "Production", "Personal", "Custom"];
+    static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup" };
+    static readonly Brush Gray = Brush("#64748B"), Green = Brush("#16A34A"), Amber = Brush("#A16207"), Red = Brush("#DC2626"), Ink = Brush("#253447"), BorderColor = Brush("#E1E5EB");
+    static Brush Brush(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+    static readonly List<Server> Demo = [
+        Sample("DEV-01","Development",43,21,55), Sample("DEV-02","Development",61,32,48), Sample("STAGING-01","Staging",58,42,63),
+        Sample("PROD-01","Production",92,56,74), Sample("PROD-02","Production",78,94,65)
+    ];
+    static Server Sample(string n,string env,int d,int i,int r) => new(){Name=n,Env=env,Disk=d,Inodes=i,Ram=r,Status="Connected"};
+    public MainWindow(StateStore store)
+    {
+        this.store = store; demo = Data.Servers.Count == 0;
+        Title = "Universal Server Manager · Native Windows";
+        Width = 1100; Height = 780; MinWidth = 730; MinHeight = 560;
+        FontFamily = new FontFamily("Segoe UI"); FontSize = 14; Foreground = Ink;
+        Background = Brush("#F7F8FA");
+        var root = new DockPanel(); Content = root;
+        var header = new StackPanel { Margin = new Thickness(24,18,24,12) };
+        DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
+        var title = new DockPanel();
+        var update = Button("Check for updates", () => Open("https://github.com/mahmoudkhaliljobdiva-debug/Universal-Server-Manager/releases"));
+        DockPanel.SetDock(update,Dock.Right); title.Children.Add(update);
+        var titleText = new StackPanel();
+        titleText.Children.Add(Text("Universal Server Manager",23,true));
+        titleText.Children.Add(Text("Infrastructure monitoring & maintenance · Native WPF · " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
+        title.Children.Add(titleText); header.Children.Add(title);
+        var nav = Row(); nav.Margin = new Thickness(0,15,0,8);
+        foreach(var name in new[]{"Overview","Servers","Maintenance","Schedules","History","Settings"})
+            nav.Children.Add(Button(name,()=>{page=name; Render();}));
+        header.Children.Add(nav);
+        message.Foreground = Amber; header.Children.Add(message);
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(24,0,24,24), Content=body };
+        root.Children.Add(scroll);
+        timer.Tick += async (_,_) => await RefreshAll();
+        Closed += (_,_) => { timer.Stop(); closing.Cancel(); };
+        Render();
+    }
+    static TextBlock Text(string text,double size=14,bool bold=false,Brush? color=null) => new(){Text=text, FontSize=size, FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, Foreground=color??Ink, TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center};
+    static StackPanel Row() => new(){Orientation=Orientation.Horizontal};
+    static Button Button(string title, Action click)
+    {
+        var b = new Button{Content=title}; b.Click += (_,_)=>click(); return b;
+    }
+    static Button AsyncButton(string title, Func<Task> click)
+    {
+        var b = new Button{Content=title};
+        b.Click += async (_,_) => { b.IsEnabled=false; try {await click();} finally {b.IsEnabled=true;} };
+        return b;
+    }
+    static StackPanel Card(StackPanel parent)
+    {
+        var p = new StackPanel();
+        parent.Children.Add(new Border{Background=Brushes.White,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(20),Margin=new Thickness(0,0,0,12),Child=p});
+        return p;
+    }
+    static void Heading(StackPanel p,string name) {var t=Text(name,18,true);t.Margin=new Thickness(0,0,0,12);p.Children.Add(t);}
+    static void Note(StackPanel p,string note) {var t=Text(note,12,false,Gray); t.Margin=new Thickness(0,10,0,4);p.Children.Add(t);}
+    static void Line(StackPanel p) => p.Children.Add(new Border{Height=1,Background=BorderColor,Margin=new Thickness(0,14,0,12)});
+    static Grid Columns(int n) { var g=new Grid();for(int i=0;i<n;i++)g.ColumnDefinitions.Add(new ColumnDefinition());return g;}
+    static void Put(Grid g, UIElement item,int col){Grid.SetColumn(item,col);g.Children.Add(item);}
+    static ComboBox Combo(IEnumerable<string> choices,string current)
+    {
+        var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,MinWidth=130,Padding=new Thickness(7),Margin=new Thickness(0,4,8,8)};return c;
+    }
+    static TextBox Field(StackPanel p,string label,string value)
+    {p.Children.Add(Text(label,12,false,Gray));var t=new TextBox{Text=value};p.Children.Add(t);return t;}
+    (string Label,Brush Color) Status(Server s)
+    {
+        if(s.Status!="Connected")return(s.Status,Amber);
+        if(s.Disk is null||s.Inodes is null||s.Ram is null)return("Partial",Amber);
+        int max=Math.Max(s.Disk.Value,Math.Max(s.Inodes.Value,s.Ram.Value));
+        return max>=Data.Critical?("Attention",Red):max>=Data.Warning?("Warning",Amber):("Healthy",Green);
+    }
+    void Render()
+    {
+        body.Children.Clear();
+        switch(page) {case "Servers":Servers();break;case "Maintenance":Maintenance();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
+    }
+    void Overview()
+    {
+        var p=Card(body); Heading(p,"Server Management Center");
+        var controls=Row();
+        controls.Children.Add(Button(demo?"Show my servers":"Show demo",()=>{demo=!demo;Render();}));
+        controls.Children.Add(Button("+ Add server",()=>Edit(null)));
+        if(!demo)controls.Children.Add(AsyncButton("Refresh all",RefreshAll));
+        p.Children.Add(controls);
+        var list=demo?Demo:Data.Servers;
+        var kpis=Columns(3);int healthy=list.Count(s=>Status(s).Label=="Healthy");
+        foreach(var (label,value,color,col) in new[]{("Total servers",list.Count,Ink,0),("Healthy",healthy,Green,1),("Needs attention",list.Count-healthy,Red,2)})
+        {var k=new StackPanel{Margin=new Thickness(0,16,16,4)};k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),30,true,color));Put(kpis,k,col);}
+        p.Children.Add(kpis);
+        var row=Row();var q=new TextBox{Text=search,Width=240,Margin=new Thickness(0,8,8,8)};q.ToolTip="Search servers by name";
+        var env=Combo(new[]{"All"}.Concat(Environments),filter);row.Children.Add(q);row.Children.Add(env);row.Children.Add(Button("Filter",()=>{search=q.Text;filter=(string?)env.SelectedItem??"All";Render();}));p.Children.Add(row);
+        foreach(var s in list.Where(s=>(filter=="All"||s.Env==filter)&&s.Name.Contains(search,StringComparison.OrdinalIgnoreCase)))
+        {
+            Line(p);var top=new DockPanel();
+            var right=Row();var status=Status(s);right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
+            if(!demo){var b=AsyncButton("Refresh",()=>Run(s,"health"));b.Margin=new Thickness(12,0,0,0);right.Children.Add(b);}
+            DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
+            var label=new StackPanel();label.Children.Add(Text("▤  "+s.Name,15,true));label.Children.Add(Text(s.Env+" · "+s.Type+(demo?"":" · "+s.Host),12,false,Gray));top.Children.Add(label);p.Children.Add(top);
+            var metrics=Columns(3);metrics.Margin=new Thickness(0,10,0,0);
+            Put(metrics,Metric("Disk",s.Disk),0);Put(metrics,Metric("Inodes",s.Inodes),1);Put(metrics,Metric("RAM",s.Ram),2);p.Children.Add(metrics);
+            if(!string.IsNullOrEmpty(s.Last))Note(p,"Last check: "+s.Last);
+        }
+        Note(p,demo?"DEMO DATA · No real servers connected.":"Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
+    }
+    StackPanel Metric(string label,int? value)
+    {
+        var p=new StackPanel{Margin=new Thickness(0,0,20,0)};
+        var row=new DockPanel();var v=Text(value is null?"N/A":value+"%",12);DockPanel.SetDock(v,Dock.Right);row.Children.Add(v);row.Children.Add(Text(label,12,false,Gray));p.Children.Add(row);
+        var track=new Grid{Height=6,Margin=new Thickness(0,6,0,0)};
+        track.Children.Add(new Border{Background=Brush("#E8EBF0"),CornerRadius=new CornerRadius(4)});
+        var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Brush("#EAB308"):Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
+        track.Children.Add(fill);track.SizeChanged+=(_,_)=>fill.Width=track.ActualWidth*Math.Clamp(value??0,0,100)/100.0;p.Children.Add(track);return p;
+    }
+    void Servers()
+    {
+        var p=Card(body);Heading(p,"Servers");p.Children.Add(Button("+ Add server",()=>Edit(null)));
+        foreach(var s in Data.Servers.ToArray())
+        {
+            Line(p);p.Children.Add(Text(s.Name,15,true));Note(p,s.User+"@"+s.Host+":"+s.Port+" · "+s.Env);
+            var row=Row();row.Children.Add(AsyncButton("Test / refresh",()=>Run(s,"health")));row.Children.Add(Button("Edit",()=>Edit(s)));
+            row.Children.Add(Button("Remove",()=>{if(running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){Data.Servers.Remove(s);Save();Render();}}));p.Children.Add(row);
+        }
+        Note(p,"Uses Windows OpenSSH and existing verified known_hosts. No password storage. Only connect to authorized hosts.");
+    }
+    void Edit(Server? old)
+    {
+        if(old!=null&&running.Contains(old.Id)){message.Text="Wait for the operation to finish.";return;}
+        var w=new Window{Owner=this,Title=old==null?"Add server":"Edit server",Width=470,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
+        var p=new StackPanel{Margin=new Thickness(22)};w.Content=p;
+        var name=Field(p,"Server name",old?.Name??"");var host=Field(p,"Host / IP",old?.Host??"");var user=Field(p,"SSH username",old?.User??"");var port=Field(p,"SSH port",(old?.Port??22).ToString());
+        p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??"Development");p.Children.Add(env);
+        Note(p,"Adapter: Linux / OpenSSH. Verify the host fingerprint separately before connecting.");
+        p.Children.Add(Button("Save",()=>{
+            if(!int.TryParse(port.Text,out var number)){MessageBox.Show(w,"Invalid port.");return;}
+            var s=new Server{Name=name.Text.Trim(),Host=host.Text.Trim(),User=user.Text.Trim(),Port=number,Env=(string?)env.SelectedItem??"Development"};
+            if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter a valid name, hostname, username and port.");return;}
+            if(old!=null){s.Id=old.Id;int index=Data.Servers.IndexOf(old);if(index<0)return;Data.Servers[index]=s;}else Data.Servers.Add(s);
+            Save();demo=false;w.Close();Render();
+        }));w.ShowDialog();
+    }
+    void Maintenance()
+    {
+        var p=Card(body);Heading(p,"Maintenance center");
+        var servers=new ComboBox{ItemsSource=Data.Servers.ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id",SelectedValue=target,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)};
+        p.Children.Add(Text("Target server",12,false,Gray));p.Children.Add(servers);servers.SelectionChanged+=(_,_)=>target=servers.SelectedValue as string;
+        var ops=new ComboBox{ItemsSource=Actions.ToArray(),DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=action,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)};
+        p.Children.Add(Text("Approved operation",12,false,Gray));p.Children.Add(ops);ops.SelectionChanged+=(_,_)=>action=ops.SelectedValue as string??"health";
+        p.Children.Add(AsyncButton("Execute",async()=>{if(servers.SelectedItem is Server s&&ops.SelectedValue is string a)await Run(s,a);else message.Text="Select a server and operation.";}));
+        Note(p,"No unrestricted shell or recursive log deletion. Cache cleanup requires explicit approval.");
+        var outCard=Card(body);Heading(outCard,"Terminal output");Output(outCard,lastOutput);
+    }
+    static void Output(StackPanel p,string output)
+    {p.Children.Add(new TextBox{Text=string.IsNullOrEmpty(output)?"No command executed yet.":output,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=12,Background=Brush("#18212F"),Foreground=Brushes.White,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,AcceptsReturn=true});}
+    async Task RefreshAll()
+    {
+        if(refreshing)return;refreshing=true;
+        try{await Task.WhenAll(Data.Servers.ToArray().Select(s=>Run(s,"health")));}finally{refreshing=false;Render();}
+    }
+    async Task Run(Server s,string a)
+    {
+        if(closing.IsCancellationRequested||running.Contains(s.Id))return;
+        if(a=="prune"&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
+        try
+        {
+            await slots.WaitAsync(closing.Token);acquired=true;
+            Result result;
+            if(a=="prune")
+            {
+                var before=await adapter.ExecuteAsync(s,"docker",closing.Token);
+                if(before.ExitCode!=0)throw new InvalidOperationException("Preflight failed:\n"+before.Output);
+                var cleanup=await adapter.ExecuteAsync(s,a,closing.Token);
+                output="BEFORE\n"+before.Output+"\nCLEANUP\n"+cleanup.Output;
+                var after=await adapter.ExecuteAsync(s,"docker",closing.Token);
+                result=new(cleanup.ExitCode!=0?cleanup.ExitCode:after.ExitCode,output+"\nAFTER\n"+after.Output);
+            }else result=await adapter.ExecuteAsync(s,a,closing.Token);
+            output=result.Output;status=result.ExitCode==0?"Completed":"Failed";
+            if(a=="health")
+            {
+                var m=result.ExitCode==0?adapter.ParseHealth(output):new Metrics(null,null,null);
+                s.Disk=m.Disk;s.Inodes=m.Inodes;s.Ram=m.Ram;s.Status=result.ExitCode!=0?"Failed":m.Disk is null||m.Inodes is null||m.Ram is null?"Partial":"Connected";
+                s.Last=DateTimeOffset.Now.ToString("u");
+            }
+        }
+        catch(Exception ex){output+="\n"+ex.Message;if(a=="health"){s.Status="Failed";s.Disk=s.Inodes=s.Ram=null;s.Last=DateTimeOffset.Now.ToString("u");}}
+        finally
+        {
+            if(acquired)slots.Release();
+            running.Remove(s.Id);
+            if(!closing.IsCancellationRequested)
+            {
+                Data.History.Insert(0,new(DateTimeOffset.Now.ToString("u"),s.Name,a,status,output));
+                if(Data.History.Count>200)Data.History.RemoveRange(200,Data.History.Count-200);
+                lastOutput=status+"\n"+output;message.Text=s.Name+" · "+a+" · "+status;Save();Render();
+            }
+        }
+    }
+    void Schedules()
+    {
+        var p=Card(body);Heading(p,"Local monitoring schedule");
+        p.Children.Add(Text("Refresh all configured servers every 15 minutes."));
+        p.Children.Add(Button(timer.IsEnabled?"Stop monitoring":"Start monitoring",()=>{if(timer.IsEnabled)timer.Stop();else timer.Start();Render();}));
+        Note(p,"Read-only monitoring while this app is open. No scheduled cleanup; computer and network must be available.");
+    }
+    void History()
+    {
+        var p=Card(body);Heading(p,"Execution history");
+        foreach(var e in Data.History){var exp=new Expander{Header=e.Server+" · "+e.Action+" · "+e.Status+" · "+e.Time,Margin=new Thickness(0,6,0,6)};var outPanel=new StackPanel();Output(outPanel,e.Output);exp.Content=outPanel;p.Children.Add(exp);}
+        if(Data.History.Count==0)Note(p,"No real executions yet.");
+        Note(p,"Last 200 results stored locally; output may contain internal information.");
+    }
+    void Settings()
+    {
+        var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());
+        p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}Data.Warning=a;Data.Critical=b;Save();message.Text="Settings saved.";}));
+        Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
+        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Sign into GitHub to download updates for this private repository. Close the app before replacing its EXE. Local server settings are preserved.");
+        updates.Children.Add(Button("Open GitHub Releases",()=>Open("https://github.com/mahmoudkhaliljobdiva-debug/Universal-Server-Manager/releases")));
+    }
+    void Save(){try{store.Save();}catch(Exception ex){message.Text="Unable to save settings: "+ex.Message;}}
+    void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch(Exception ex){message.Text=ex.Message;}}
+}
