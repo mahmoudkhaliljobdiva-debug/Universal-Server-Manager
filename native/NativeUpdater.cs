@@ -170,7 +170,7 @@ public sealed class UpdateDialog : Window
     public bool RestartRequested {get;private set;}
     public UpdateDialog(Window owner,NativeRelease release)
     {
-        this.release=release;Owner=owner;Title="Application update";Width=460;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        this.release=release;Owner=owner;Icon=AppAppearance.Logo;Background=AppAppearance.Canvas;Foreground=AppAppearance.Ink;Title="Application update";Width=460;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var p=new StackPanel{Margin=new Thickness(24)};Content=p;
         p.Children.Add(new TextBlock{Text="Universal Server Manager "+release.Tag,FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
         p.Children.Add(new TextBlock{Text="Your settings and servers will be preserved. Downloading the new Windows executable.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
