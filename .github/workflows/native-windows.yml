@@ -41,7 +41,10 @@ jobs:
         run: |
           $p = Start-Process -FilePath (Resolve-Path native-dist/ServerManager.exe) -ArgumentList '--smoke-test' -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Native application smoke test timed out' }
-          if ($p.ExitCode -ne 0) { throw "Smoke test exit code: $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path native-dist/smoke-error.txt) { Get-Content native-dist/smoke-error.txt }
+            throw "Smoke test exit code: $($p.ExitCode)"
+          }
       - name: Prepare release files
         shell: pwsh
         run: |
