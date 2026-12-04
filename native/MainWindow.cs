@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     NativeRelease? availableUpdate;
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     readonly Button updateButton = new() { Content = "Check for updates" };
-    bool demo;
+    bool editingServer;
     readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     readonly Dictionary<string,Button> themeButtons = new();
     string page = "Overview", search = "", filter = "All", lastOutput = "";
@@ -36,14 +36,9 @@ public sealed class MainWindow : Window
     static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup", ["scan"]="Scan disk / largest root directories", ["oldlogs"]="Inspect logs older than 30 days", ["dockerfs"]="Docker filesystem usage" };
     static readonly Brush Gray = AppAppearance.Muted, Green = AppAppearance.Success, Amber = AppAppearance.Warning, Red = AppAppearance.Danger, Ink = AppAppearance.Ink, BorderColor = AppAppearance.Border;
     static Brush Brush(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-    static readonly List<Server> Demo = [
-        Sample("DEV-01","Development",43,21,55), Sample("DEV-02","Development",61,32,48), Sample("STAGING-01","Staging",58,42,63),
-        Sample("PROD-01","Production",92,56,74), Sample("PROD-02","Production",78,94,65)
-    ];
-    static Server Sample(string n,string env,int d,int i,int r) => new(){Name=n,Env=env,Disk=d,Inodes=i,Ram=r,Status="Connected"};
     public MainWindow(StateStore store)
     {
-        this.store = store; demo = Data.Servers.Count == 0;
+        this.store = store;
         Data.Theme = AppAppearance.Normalize(Data.Theme); AppAppearance.Apply(Data.Theme);
         Icon = AppAppearance.Logo;
         Title = "Universal Server Manager · Native Windows";
@@ -62,7 +57,7 @@ public sealed class MainWindow : Window
         var brand = Row(); brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
         brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
         var nav = Row(); nav.Margin = new Thickness(0,15,0,8);
-        foreach(var name in new[]{"Overview","Servers","Maintenance","Disk Cleanup","Schedules","History","Settings"})
+        foreach(var name in new[]{"Overview","Maintenance","Disk Cleanup","Schedules","History","Settings"})
             nav.Children.Add(Button(name,()=>{page=name; Render();}));
         header.Children.Add(nav);
         var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10);
@@ -118,35 +113,56 @@ public sealed class MainWindow : Window
     void Render()
     {
         body.Children.Clear();
-        switch(page) {case "Servers":Servers();break;case "Maintenance":Maintenance();break;case "Disk Cleanup":DiskCleanup();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
+        switch(page) {case "Maintenance":Maintenance();break;case "Disk Cleanup":DiskCleanup();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
     }
     void Overview()
     {
-        var p=Card(body); Heading(p,"Server Management Center");
-        var controls=Row();
-        controls.Children.Add(Button(demo?"Show my servers":"Show demo",()=>{demo=!demo;Render();}));
+        var p=Card(body);Heading(p,"Server Management Center");
+        var controls=new WrapPanel();
         controls.Children.Add(Button("+ Add server",()=>Edit(null)));
-        if(!demo)controls.Children.Add(AsyncButton("Refresh all",()=>RefreshAll()));
+        controls.Children.Add(Button("+ GitLab Runner",GitLabRunnerPreset));
+        controls.Children.Add(Button("Import local preset",ImportServerPreset));
+        controls.Children.Add(AsyncButton("Refresh all",()=>RefreshAll()));
         p.Children.Add(controls);
-        var list=demo?Demo:Data.Servers;
+        var list=Data.Servers;
         var kpis=Columns(3);int healthy=list.Count(s=>Status(s).Label=="Healthy");
         foreach(var (label,value,color,col) in new[]{("Total servers",list.Count,Ink,0),("Healthy",healthy,Green,1),("Needs attention",list.Count-healthy,Red,2)})
         {var k=new StackPanel{Margin=new Thickness(0,16,16,4)};k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),30,true,color));Put(kpis,k,col);}
         p.Children.Add(kpis);
-        var row=Row();var q=new TextBox{Text=search,Width=240,Margin=new Thickness(0,8,8,8)};q.ToolTip="Search servers by name";
-        var env=Combo(new[]{"All"}.Concat(Environments),filter);row.Children.Add(q);row.Children.Add(env);row.Children.Add(Button("Filter",()=>{search=q.Text;filter=(string?)env.SelectedItem??"All";Render();}));p.Children.Add(row);
-        foreach(var s in list.Where(s=>(filter=="All"||s.Env==filter)&&s.Name.Contains(search,StringComparison.OrdinalIgnoreCase)))
+        var row=Row();
+        var q=new TextBox{Text=search,Width=240,Margin=new Thickness(0,8,8,8),ToolTip="Search by server name, IP or username"};
+        var env=Combo(new[]{"All"}.Concat(Environments),filter);
+        row.Children.Add(q);row.Children.Add(env);p.Children.Add(row);
+        var results=new StackPanel();p.Children.Add(results);
+        void Fill()
         {
-            Line(p);var top=new DockPanel();
-            var right=Row();var status=Status(s);right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
-            if(!demo){var b=AsyncButton("Refresh",()=>Run(s,"health"));b.Margin=new Thickness(12,0,0,0);right.Children.Add(b);}
-            DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
-            var label=new StackPanel();label.Children.Add(Text("▤  "+s.Name,15,true));label.Children.Add(Text(s.Env+" · "+s.Type+(demo?"":" · "+s.Host),12,false,Gray));top.Children.Add(label);p.Children.Add(top);
-            var metrics=Columns(3);metrics.Margin=new Thickness(0,10,0,0);
-            Put(metrics,Metric("Disk",s.Disk),0);Put(metrics,Metric("Inodes",s.Inodes),1);Put(metrics,Metric("RAM",s.Ram),2);p.Children.Add(metrics);
-            if(!string.IsNullOrEmpty(s.Last))Note(p,"Last check: "+s.Last);
+            results.Children.Clear();
+            var matches=list.Where(s=>(filter=="All"||s.Env==filter)&&(s.Name.Contains(search,StringComparison.OrdinalIgnoreCase)||s.Host.Contains(search,StringComparison.OrdinalIgnoreCase)||s.User.Contains(search,StringComparison.OrdinalIgnoreCase))).ToArray();
+            if(matches.Length==0)Note(results,list.Count==0?"No servers yet. Click + Add server or import a local preset.":"No servers match your filters.");
+            foreach(var s in matches)
+            {
+                Line(results);
+                var top=new DockPanel();
+                var right=Row();var status=Status(s);
+                right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
+                var refresh=AsyncButton("Refresh",()=>Run(s,"health"));refresh.Margin=new Thickness(12,0,0,0);right.Children.Add(refresh);
+                DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
+                var item=new StackPanel();
+                item.Children.Add(Text("▤  "+s.Name,15,true));
+                item.Children.Add(Text(s.Env+" · "+s.Type+" · "+s.Host,12,false,Gray));
+                var metrics=Columns(3);metrics.Margin=new Thickness(0,10,0,0);
+                Put(metrics,Metric("Disk",s.Disk),0);Put(metrics,Metric("Inodes",s.Inodes),1);Put(metrics,Metric("RAM",s.Ram),2);item.Children.Add(metrics);
+                if(!string.IsNullOrEmpty(s.Last))Note(item,"Last check: "+s.Last);
+                var edit=Button("",()=>Edit(s));edit.Content=item;edit.HorizontalContentAlignment=HorizontalAlignment.Stretch;edit.VerticalContentAlignment=VerticalAlignment.Stretch;
+                edit.Background=System.Windows.Media.Brushes.Transparent;edit.BorderThickness=new Thickness(0);edit.Padding=new Thickness(4);edit.ToolTip="Click to edit "+s.Name;
+                System.Windows.Automation.AutomationProperties.SetName(edit,"Edit "+s.Name);
+                top.Children.Add(edit);results.Children.Add(top);
+            }
         }
-        Note(p,demo?"DEMO DATA · No real servers connected.":"Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
+        q.TextChanged+=(_,_)=>{search=q.Text;Fill();};
+        env.SelectionChanged+=(_,_)=>{filter=(string?)env.SelectedItem??"All";Fill();};
+        Fill();
+        Note(p,"Click a server to edit its settings. Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
     }
     StackPanel Metric(string label,int? value)
     {
@@ -157,16 +173,18 @@ public sealed class MainWindow : Window
         var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Amber:Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
         track.Children.Add(fill);track.SizeChanged+=(_,_)=>fill.Width=track.ActualWidth*Math.Clamp(value??0,0,100)/100.0;p.Children.Add(track);return p;
     }
-    void Servers()
+    bool RemoveServer(Server s,Window owner)
     {
-        var p=Card(body);Heading(p,"Servers");var add=Row();add.Children.Add(Button("+ Add server",()=>Edit(null)));add.Children.Add(Button("+ GitLab Runner",GitLabRunnerPreset));add.Children.Add(Button("Import local preset",ImportServerPreset));p.Children.Add(add);
-        foreach(var s in Data.Servers.ToArray())
-        {
-            Line(p);p.Children.Add(Text(s.Name,15,true));Note(p,s.User+"@"+s.Host+":"+s.Port+" · "+s.Env);
-            var row=Row();row.Children.Add(AsyncButton("Test / refresh",()=>Run(s,"health")));row.Children.Add(Button("Edit",()=>Edit(s)));
-            row.Children.Add(Button("Remove",()=>{if(bulkRunning||running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){try{CredentialVault.Delete(s);Data.Servers.Remove(s);Save();Render();}catch{message.Text="Unable to remove protected credentials."; }}}));p.Children.Add(row);
-        }
-        Note(p,"Supports existing OpenSSH keys, SSH passwords or explicit key files. Optional su/sudo escalation. Credentials are encrypted for this Windows user. Only connect to authorized hosts.");
+        if(bulkRunning||running.Contains(s.Id)||installingUpdate){MessageBox.Show(owner,"Wait for the operation to finish.");return false;}
+        if(MessageBox.Show(owner,"Remove "+s.Name+" from your local inventory? Its saved credentials will be removed. No remote files will be changed.","Confirm removal",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return false;
+        int index=Data.Servers.IndexOf(s);if(index<0)return false;
+        Data.Servers.RemoveAt(index);
+        try{store.Save();}
+        catch{Data.Servers.Insert(index,s);MessageBox.Show(owner,"Could not save the server inventory.");return false;}
+        try{CredentialVault.Delete(s);}catch{message.Text="Server removed. Could not delete its encrypted credential file.";}
+        bulkSelected.Remove(s.Id);
+        if(target==s.Id)target=null;
+        return true;
     }
     void ImportServerPreset()
     {
@@ -195,6 +213,7 @@ public sealed class MainWindow : Window
     }
     void Edit(Server? old, Server? preset = null)
     {
+        if(editingServer||installingUpdate)return;
         if(old!=null&&(bulkRunning||running.Contains(old.Id))){message.Text="Wait for the operation to finish.";return;}
         ServerSecrets saved;
         try{saved=old==null?new():CredentialVault.Get(old);}
@@ -207,10 +226,12 @@ public sealed class MainWindow : Window
         Line(p);Heading(p,"SSH authentication");
         p.Children.Add(Text("Authentication method",12,false,Gray));
         var auth=Combo(new[]{"OpenSSH","Password","Private key file"},old?.Authentication??"OpenSSH");p.Children.Add(auth);
-        PasswordBox Secret(string label,string existing)
+        SecretField Secret(string label,string existing)
         {
-            p.Children.Add(Text(label+(existing.Length>0?" (saved; blank keeps existing)":""),12,false,Gray));
-            var b=new PasswordBox{Margin=new Thickness(0,3,0,8),Padding=new Thickness(7),MaxLength=2048};p.Children.Add(b);return b;
+            p.Children.Add(Text(label,12,false,Gray));
+            var field=new SecretField(existing);
+            p.Children.Add(field);
+            return field;
         }
         var ssh=Secret("SSH password (optional)",saved.SshPassword);
         var key=Field(p,"Private key file path (optional)",old?.KeyPath??"");
@@ -223,23 +244,37 @@ public sealed class MainWindow : Window
         var elevated=Secret("su / sudo password (optional for sudo)",saved.ElevationPassword);
         var monitoring=new CheckBox{Content="Also elevate read-only health checks",IsChecked=old?.ElevateMonitoring??false,Margin=new Thickness(0,8,0,8)};p.Children.Add(monitoring);
         Note(p,"None is recommended. Sudo can use the SSH password or a separate password; blank uses passwordless sudo when no SSH password is saved. Su requires the target user's password and password or explicit key-file SSH mode. Privileged operations must be authorized on the server.");
-        var clear=new CheckBox{Content="Clear saved passwords (new values below are retained)",Margin=new Thickness(0,5,0,12)};p.Children.Add(clear);
-        p.Children.Add(Button("Save",()=>{
+        var secretsFields=new[]{ssh,keyPass,elevated};
+        var clearButton=Button("Clear password fields",()=>{foreach(var field in secretsFields)field.Clear();});
+        p.Children.Add(clearButton);
+        // Changing the connection identity invalidates the prefilled credentials and pinned host key.
+        bool identityChanged=false;
+        void IdentityEdited(object sender,TextChangedEventArgs args)
+        {
+            if(old==null||identityChanged)return;
+            if(host.Text.Trim()==old.Host&&user.Text.Trim()==old.User&&int.TryParse(port.Text,out var value)&&value==old.Port)return;
+            identityChanged=true;
+            foreach(var field in secretsFields)field.Clear();
+            fingerprint.Clear();
+        }
+        host.TextChanged+=IdentityEdited;user.TextChanged+=IdentityEdited;port.TextChanged+=IdentityEdited;
+        w.Deactivated+=(_,_)=>{foreach(var field in secretsFields)field.Hide();};
+        w.Closed+=(_,_)=>{foreach(var field in secretsFields)field.Clear();};
+        var footer=Row();p.Children.Add(footer);
+        footer.Children.Add(Button("Save",()=>{
             try
             {
                 if(!int.TryParse(port.Text,out var number)){MessageBox.Show(w,"Invalid port.");return;}
                 bool same=old!=null&&old.Host==host.Text.Trim()&&old.User==user.Text.Trim()&&old.Port==number;
-                bool keep=same&&clear.IsChecked!=true;
-                string Pick(string typed,string previous)=>typed.Length>0?typed:keep?previous:"";
                 var method=(string?)auth.SelectedItem??"OpenSSH";
                 var mode=(string?)elevation.SelectedItem??"None";
-                if(method=="OpenSSH"&&ssh.Password.Length>0)method="Password";
+
                 var s=new Server{Name=name.Text.Trim(),Host=host.Text.Trim(),User=user.Text.Trim(),Port=number,Env=(string?)env.SelectedItem??"Development",
                     Authentication=method,KeyPath=key.Text.Trim(),HostFingerprint=fingerprint.Text.Trim(),Elevation=mode,ElevationUser=asUser.Text.Trim(),ElevateMonitoring=monitoring.IsChecked==true};
                 if(same){s.Id=old!.Id;s.LastAutoCleanupAttempt=old.LastAutoCleanupAttempt;} // Editing requires reauthorizing automatic cleanup.
-                if(!same&&old!=null&&s.HostFingerprint==old.HostFingerprint)s.HostFingerprint="";
+
                 if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter valid server details and, if provided, a SHA256 fingerprint.");return;}
-                var secrets=new ServerSecrets(method=="Password"?Pick(ssh.Password,saved.SshPassword):"",method=="Private key file"?Pick(keyPass.Password,saved.KeyPassphrase):"",mode=="None"?"":Pick(elevated.Password,saved.ElevationPassword));
+                var secrets=new ServerSecrets(method=="Password"?ssh.Password:"",method=="Private key file"?keyPass.Password:"",mode=="None"?"":elevated.Password);
                 if(method=="Password"&&secrets.SshPassword.Length==0){MessageBox.Show(w,"Enter an SSH password, or select OpenSSH/key file.");return;}
                 if(method=="Private key file"&&!System.IO.File.Exists(s.KeyPath)){MessageBox.Show(w,"Select an existing private key file.");return;}
                 if(mode=="Su"&&secrets.ElevationPassword.Length==0){MessageBox.Show(w,"Enter the target user's su password.");return;}
@@ -250,11 +285,14 @@ public sealed class MainWindow : Window
                 try{store.Save();}
                 catch{if(index>=0)Data.Servers[index]=old!;else Data.Servers.Remove(s);if(same)CredentialVault.Save(old!,saved);else CredentialVault.Delete(s);throw;}
                 if(old!=null&&!same)CredentialVault.Delete(old);
-                demo=false;ssh.Clear();keyPass.Clear();elevated.Clear();w.Close();Render();
+                ssh.Clear();keyPass.Clear();elevated.Clear();w.Close();Render();
             }
             catch(Exception){MessageBox.Show(w,"Unable to save server settings or protected credentials. Check your local Windows profile.","Save failed");}
         }));
-        w.ShowDialog();
+        if(old!=null)footer.Children.Add(Button("Remove server",()=>{if(RemoveServer(old,w)){w.Close();Render();}}));
+        footer.Children.Add(Button("Cancel",()=>w.Close()));
+        editingServer=true;
+        try{w.ShowDialog();}finally{editingServer=false;}
     }
     void Maintenance()
     {
@@ -337,7 +375,7 @@ public sealed class MainWindow : Window
     }
     async Task RefreshAll(bool scheduled=false)
     {
-        if(refreshing||bulkRunning||installingUpdate)return;refreshing=true;
+        if(refreshing||bulkRunning||installingUpdate||editingServer)return;refreshing=true;
         try
         {
             var servers=Data.Servers.ToArray();
