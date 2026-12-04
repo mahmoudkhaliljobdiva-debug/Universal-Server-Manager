@@ -16,6 +16,8 @@ public sealed class Server
     public string Elevation { get; set; } = "None";
     public string ElevationUser { get; set; } = "root";
     public bool ElevateMonitoring { get; set; }
+    public bool AutoCleanup { get; set; }
+    public DateTimeOffset? LastAutoCleanupAttempt { get; set; }
     public int? Disk { get; set; }
     public int? Inodes { get; set; }
     public int? Ram { get; set; }
