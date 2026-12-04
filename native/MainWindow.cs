@@ -147,27 +147,45 @@ public sealed class MainWindow : Window
                 right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
                 var refresh=AsyncButton("Refresh",()=>Run(s,"health"));refresh.Margin=new Thickness(12,0,0,0);right.Children.Add(refresh);
                 DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
-                var item=new StackPanel();
-                item.Children.Add(Text("▤  "+s.Name,15,true));
-                item.Children.Add(Text(s.Env+" · "+s.Type+" · "+s.Host,12,false,Gray));
-                var metrics=Columns(3);metrics.Margin=new Thickness(0,10,0,0);
-                Put(metrics,Metric("Disk",s.Disk),0);Put(metrics,Metric("Inodes",s.Inodes),1);Put(metrics,Metric("RAM",s.Ram),2);item.Children.Add(metrics);
-                if(!string.IsNullOrEmpty(s.Last))Note(item,"Last check: "+s.Last);
-                var edit=Button("",()=>Edit(s));edit.Content=item;edit.HorizontalContentAlignment=HorizontalAlignment.Stretch;edit.VerticalContentAlignment=VerticalAlignment.Stretch;
-                edit.Background=System.Windows.Media.Brushes.Transparent;edit.BorderThickness=new Thickness(0);edit.Padding=new Thickness(4);edit.ToolTip="Click to edit "+s.Name;
+                var identity=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
+                var name=Text("▤  "+s.Name,15,true);
+                var edit=Button("",()=>Edit(s));
+                edit.Content=name;
+                edit.HorizontalAlignment=HorizontalAlignment.Left;
+                edit.HorizontalContentAlignment=HorizontalAlignment.Left;
+                edit.Background=System.Windows.Media.Brushes.Transparent;
+                edit.BorderThickness=new Thickness(0);
+                edit.Padding=new Thickness(0);
+                edit.Margin=new Thickness(0);
+                edit.Cursor=System.Windows.Input.Cursors.Hand;
+                edit.ToolTip="Click to edit "+s.Name;
+                name.TextDecorations=System.Windows.TextDecorations.Underline;
                 System.Windows.Automation.AutomationProperties.SetName(edit,"Edit "+s.Name);
-                top.Children.Add(edit);results.Children.Add(top);
+                identity.Children.Add(edit);
+                identity.Children.Add(Text(s.Env+" · "+s.Type+" · "+s.Host,12,false,Gray));
+                top.Children.Add(identity);
+                results.Children.Add(top);
+
+                // Keep the metric grid outside the clickable header, using the entire row width.
+                var metrics=Columns(3);
+                metrics.HorizontalAlignment=HorizontalAlignment.Stretch;
+                metrics.Margin=new Thickness(0,10,0,0);
+                Put(metrics,Metric("Disk",s.Disk),0);
+                Put(metrics,Metric("Inodes",s.Inodes),1);
+                Put(metrics,Metric("RAM",s.Ram),2);
+                results.Children.Add(metrics);
+                if(!string.IsNullOrEmpty(s.Last))Note(results,"Last check: "+s.Last);
             }
         }
         q.TextChanged+=(_,_)=>{search=q.Text;Fill();};
         env.SelectionChanged+=(_,_)=>{filter=(string?)env.SelectedItem??"All";Fill();};
         Fill();
-        Note(p,"Click a server to edit its settings. Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
+        Note(p,"Click a server name to edit its settings. Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
     }
     StackPanel Metric(string label,int? value)
     {
         var p=new StackPanel{Margin=new Thickness(0,0,20,0)};
-        var row=new DockPanel();var v=Text(value is null?"N/A":value+"%",12);DockPanel.SetDock(v,Dock.Right);row.Children.Add(v);row.Children.Add(Text(label,12,false,Gray));p.Children.Add(row);
+        var row=new DockPanel{HorizontalAlignment=HorizontalAlignment.Stretch};var v=Text(value is null?"N/A":value+"%",12);v.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(v,Dock.Right);row.Children.Add(v);row.Children.Add(Text(label,12,false,Gray));p.Children.Add(row);
         var track=new Grid{Height=6,Margin=new Thickness(0,6,0,0)};
         track.Children.Add(new Border{Background=AppAppearance.Track,CornerRadius=new CornerRadius(4)});
         var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Amber:Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
