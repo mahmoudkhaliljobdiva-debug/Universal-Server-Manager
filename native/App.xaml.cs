@@ -17,6 +17,12 @@ public partial class App : Application
                 AppAppearance.Apply("Light");
                 if(AppAppearance.Canvas.Color.ToString()!="#FFF7F8FA")throw new InvalidOperationException("Light palette");
                 AppAppearance.Apply("System");
+                var test=new Server{Name="Smoke",Host="localhost",User="tester",Authentication="Password",Elevation="Su"};
+                if(!LinuxAdapter.Valid(test))throw new InvalidOperationException("Valid server rejected");
+                var secret=new ServerSecrets("smoke-test-login","","smoke-test-elevation");
+                try{CredentialVault.Save(test,secret);if(CredentialVault.Get(test)!=secret)throw new InvalidOperationException("Credential roundtrip failed");if(CredentialVault.Redact("smoke-test-login",secret)!="[REDACTED]")throw new InvalidOperationException("Redaction failed");}finally{CredentialVault.Delete(test);}
+                var sample=new LinuxAdapter().ParseHealth("/dev/sda 100 40 60 40% /\n__INODES__\n/dev/sda 100 20 80 20% /\n__MEMORY__\nMem: 100 50 20 0 30 60\n");
+                if(sample.Disk!=40||sample.Inodes!=20||sample.Ram!=40)throw new InvalidOperationException("Metric parser failed");
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
