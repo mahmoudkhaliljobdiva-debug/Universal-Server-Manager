@@ -1,0 +1,92 @@
+name: Native Windows WPF
+on:
+  push:
+    branches: [native-wpf, main]
+    paths: ['native/**', '.github/workflows/native-windows.yml']
+    tags: ['native-v*']
+  pull_request:
+    branches: [main]
+    paths: ['native/**', '.github/workflows/native-windows.yml']
+  workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the successfully tested native version as a private prerelease
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate version
+        shell: pwsh
+        run: |
+          [xml]$project = Get-Content native/ServerManager.csproj
+          $version = $project.Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "native-v$version") { throw "Tag must match project version" }
+      - name: Publish native WPF executable
+        shell: pwsh
+        run: |
+          dotnet publish native/ServerManager.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o native-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = @(Get-ChildItem native-dist -File | Where-Object { $_.Name -notin @('README.md','ServerManager.exe') })
+          if ($files.Count -gt 0) { throw "Unexpected publish files: $($files.Name -join ', ')" }
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path native-dist/ServerManager.exe) -ArgumentList '--smoke-test' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Native application smoke test timed out' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path native-dist/smoke-error.txt) { Get-Content native-dist/smoke-error.txt }
+            throw "Smoke test exit code: $($p.ExitCode)"
+          }
+      - name: Prepare release files
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash native-dist/ServerManager.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ServerManager.exe" | Set-Content -Encoding ascii native-dist/SHA256.txt
+          Copy-Item native/Update.ps1 native-dist/Update.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native-ServerManager-Windows-x64
+          path: |
+            native-dist/ServerManager.exe
+            native-dist/SHA256.txt
+            native-dist/Update.ps1
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/native-v') || (github.event_name == 'push' && github.ref == 'refs/heads/native-wpf' && contains(github.event.head_commit.message, '[release-native]')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/native-wpf' || github.ref == 'refs/heads/main') && inputs.publish_preview)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-ServerManager-Windows-x64
+          path: native-dist
+      - name: Verify and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("native/ServerManager.csproj").findtext("./PropertyGroup/Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          tag="native-v$version"
+          cd native-dist
+          sha256sum -c SHA256.txt
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; never overwrite released executables."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$tag" = "$GITHUB_REF_NAME"
+            gh release create "$tag" ServerManager.exe SHA256.txt Update.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
+          else
+            gh release create "$tag" ServerManager.exe SHA256.txt Update.ps1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --prerelease
+          fi
