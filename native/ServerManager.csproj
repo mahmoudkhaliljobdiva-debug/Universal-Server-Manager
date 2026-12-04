@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ServerManager</AssemblyName>
     <RootNamespace>UniversalServerManager</RootNamespace>
-    <Version>0.2.7</Version>
+    <Version>0.2.8</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishTrimmed>false</PublishTrimmed>
