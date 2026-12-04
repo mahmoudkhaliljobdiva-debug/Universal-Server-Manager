@@ -10,6 +10,12 @@ public sealed class Server
     public int Port { get; set; } = 22;
     public string Env { get; set; } = "Development";
     public string Type { get; set; } = "Linux";
+    public string Authentication { get; set; } = "OpenSSH";
+    public string KeyPath { get; set; } = "";
+    public string HostFingerprint { get; set; } = "";
+    public string Elevation { get; set; } = "None";
+    public string ElevationUser { get; set; } = "root";
+    public bool ElevateMonitoring { get; set; }
     public int? Disk { get; set; }
     public int? Inodes { get; set; }
     public int? Ram { get; set; }
