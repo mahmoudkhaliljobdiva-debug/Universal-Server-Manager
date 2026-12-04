@@ -8,8 +8,18 @@ public partial class App : Application
         if (e.Args.Length > 0 && e.Args[0] == "--apply-update") { Shutdown(NativeUpdater.Apply(e.Args)); return; }
         if (e.Args.Contains("--smoke-test"))
         {
-            try { var window = new MainWindow(new StateStore(memoryOnly: true)); window.Close(); Shutdown(0); }
-            catch { Shutdown(1); }
+            try
+            {
+                var window = new MainWindow(new StateStore(memoryOnly: true));
+                if(window.Icon is null || AppAppearance.Logo.Width<=0)throw new InvalidOperationException("Logo unavailable");
+                AppAppearance.Apply("Dark");
+                if(AppAppearance.Canvas.Color.ToString()!="#FF111827")throw new InvalidOperationException("Dark palette");
+                AppAppearance.Apply("Light");
+                if(AppAppearance.Canvas.Color.ToString()!="#FFF7F8FA")throw new InvalidOperationException("Light palette");
+                AppAppearance.Apply("System");
+                window.Close(); Shutdown(0);
+            }
+            catch(Exception ex) { Console.Error.WriteLine(ex); Shutdown(1); }
             return;
         }
         try { MainWindow = new MainWindow(new StateStore()); MainWindow.Show(); }
