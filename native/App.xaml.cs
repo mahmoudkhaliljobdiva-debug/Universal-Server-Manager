@@ -40,6 +40,7 @@ public partial class App : Application
                 test.Env="Staging";test.LastAutoCleanupAttempt=now.AddHours(-1);if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown failure");
                 test.LastAutoCleanupAttempt=now.AddHours(-25);if(!CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown expiry failure");
                 test.Status="Failed";if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Invalid health must not qualify");
+                SecretField.SmokeTest();
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
