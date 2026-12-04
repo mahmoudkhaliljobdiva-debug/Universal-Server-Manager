@@ -20,6 +20,7 @@ public sealed record Entry(string Time, string Server, string Action, string Sta
 public sealed class State
 {
     public int SchemaVersion { get; set; } = 1;
+    public string Theme { get; set; } = "System";
     public List<Server> Servers { get; set; } = new();
     public List<Entry> History { get; set; } = new();
     public int Warning { get; set; } = 75;
