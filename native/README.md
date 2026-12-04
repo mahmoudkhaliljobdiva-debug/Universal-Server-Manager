@@ -1,4 +1,4 @@
-# Universal Server Manager — native WPF preview (0.2.4)
+# Universal Server Manager — native WPF preview (0.2.5)
 
 This is the native Windows version, without Edge, a WebView, HTML, or a local HTTP server. The previous Go application remains in the repository root. No real server has been tested with this implementation yet.
 
@@ -38,3 +38,6 @@ Version 0.2.0 passed Windows publish and startup smoke test. Version 0.2.1 passe
 
 ## Public distribution
 Before changing repository visibility, review all branches, commit history, issues, releases and artifacts for secrets and confidential data. Do not publish real server configuration, credentials or company material. Public release assets can be downloaded anonymously; the existing SHA256 integrity check is not a substitute for publisher signing. No signing or anonymous end-to-end update test has been completed.
+
+## Server presets (0.2.5)
+Servers > + GitLab Runner opens the existing named server, or preselects the name and Staging environment in the add-server editor. Servers > Import local preset reads a user-selected JSON file with name, host, optional user, port and environment. Matching existing host/port opens its editor without replacing credentials. New servers require review and a valid SSH username before saving. No network connection is initiated by importing. Keep organization-specific presets outside the public repository and never include credentials. Existing installations retain their local server inventory when updated.
