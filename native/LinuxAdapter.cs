@@ -20,6 +20,10 @@ public sealed class LinuxAdapter : IServerAdapter
     {
         ["health"] = "LC_ALL=C df -P -k && printf '\\n__INODES__\\n' && LC_ALL=C df -P -i && printf '\\n__MEMORY__\\n' && LC_ALL=C free -k",
         ["disk"] = "LC_ALL=C df -h",
+        ["scan"] = "LC_ALL=C df -h; printf '\\nLargest directories on root filesystem (KiB)\\n'; LC_ALL=C du -x -k --max-depth=1 / 2>/dev/null | sort -nr | head -20",
+        ["oldlogs"] = "LC_ALL=C find /var/log -xdev -type f -name '*.log*' -mtime +30 -printf '%s %p\\n' | sort -nr | head -100",
+        ["dockerfs"] = "root=$(docker info --format '{{.DockerRootDir}}') && test -n \"$root\" && LC_ALL=C df -P -k -- \"$root\"",
+        ["autoprune"] = "root=$(docker info --format '{{.DockerRootDir}}') && test -n \"$root\" && report=$(LC_ALL=C df -P -k -- \"$root\") && printf '%s\\n' \"$report\" && pct=$(printf '%s\\n' \"$report\" | awk 'NR==2 {sub(/%$/, \"\", $5); print $5}') && case \"$pct\" in ''|*[!0-9]*) exit 2;; esac && if [ \"$pct\" -ge 80 ]; then docker builder prune -f --filter until=24h; else printf 'USM_AUTO_SKIPPED: Docker filesystem below 80%%\\n'; fi",
         ["inodes"] = "LC_ALL=C df -i",
         ["ram"] = "LC_ALL=C free -h",
         ["docker"] = "docker system df",
@@ -41,7 +45,7 @@ public sealed class LinuxAdapter : IServerAdapter
         if (!Valid(s) || !Commands.TryGetValue(action, out var command))
             throw new ArgumentException("Invalid server or operation");
         var secrets=CredentialVault.Get(s);
-        bool elevate=s.Elevation!="None" && (s.ElevateMonitoring || action is "docker" or "logs" or "journal" or "prune");
+        bool elevate=s.Elevation!="None" && (s.ElevateMonitoring || action is "docker" or "logs" or "journal" or "prune" or "scan" or "oldlogs" or "dockerfs" or "autoprune");
         string elevationPassword=secrets.ElevationPassword;
         if(s.Elevation=="Sudo"&&string.IsNullOrEmpty(elevationPassword))elevationPassword=secrets.SshPassword;
         bool interactive=elevate&&(s.Elevation=="Su"||!string.IsNullOrEmpty(elevationPassword));
