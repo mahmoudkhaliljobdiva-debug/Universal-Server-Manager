@@ -1,8 +1,9 @@
-# Universal Server Manager — native WPF preview (0.2.1)
+# Universal Server Manager — native WPF preview (0.2.2)
 
 This is the native Windows version, without Edge, a WebView, HTML, or a local HTTP server. The previous Go application remains in the repository root. No real server has been tested with this implementation yet.
 
 ## Design and functionality
+Version 0.2.2 adds the generated server maintenance logo to the header, native window and executable icon. The Light / Dark / System buttons update the native Fluent theme and dashboard palette immediately. The preference is stored in the existing local state; System follows the Windows AppsUseLightTheme setting while the application is open. No credentials or existing server settings are changed.
 Native WPF controls, three summary numbers, compact server rows and Disk / Inodes / RAM progress bars. Includes demo data, Linux inventory, SSH health and approved maintenance commands, history, local thresholds, session-only monitoring every 15 minutes, and a built-in updater. No automatic destructive operations. The adapter interface is designed for future platforms; only Linux is implemented. This preview uses Windows OpenSSH with strict host verification and existing keys/agent, not SSH.NET; JSON persists locally instead of SQLite. No interactive password authentication, Windows/WinRM, persistent scheduling, SQLite, or enterprise audit/RBAC yet.
 
 Native state lives in %APPDATA%\UniversalServerManager\native-state.json, with a backup on subsequent saves. On first launch the app imports existing Go state.json if present and resets saved metrics so they are checked again. It does not modify the old state. Keep state and logs private. Use authorized test servers only. Remote permission is required for every operation; no automatic sudo. Closing an SSH process does not guarantee cancellation on the remote host.
@@ -27,4 +28,4 @@ For clients still on 0.2.0, manually install 0.2.1 once. The older version does 
 For each update: change source, bump Version in ServerManager.csproj, push a reviewed commit, let CI pass, tag the version, download the release. Avoid committing the large self-contained .NET EXE to ordinary Git history. Releases provide a stable download location and version history without bloating the repository.
 
 ## Limitations
-Version 0.2.0 passed Windows publish and startup smoke test. The 0.2.1 updater requires a separate successful build and end-to-end Windows release/update test. An initial build failed due to a WPF Thickness constructor and has been corrected. Real-server acceptance, code signing and external customer distribution remain unverified. Smoke tests do not replace interactive or security review.
+Version 0.2.0 passed Windows publish and startup smoke test. Version 0.2.1 passed the Windows build and startup smoke test. The 0.2.2 logo and theme smoke test and end-to-end update test must pass independently. Real-server acceptance, code signing and external customer distribution remain unverified. Smoke tests do not replace interactive or security review.
