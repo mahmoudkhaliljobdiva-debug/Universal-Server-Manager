@@ -35,6 +35,17 @@ public sealed class SecretField : DockPanel
         visible.Clear();visible.Visibility=Visibility.Collapsed;
         masked.Visibility=Visibility.Visible;revealed=false;toggle.Content="Show";
     }
+    internal static void SmokeTest()
+    {
+        var field=new SecretField("test-only-password");
+        if(field.Password!="test-only-password"||field.revealed||field.visible.Text.Length!=0)throw new InvalidOperationException("Password prefill failed");
+        field.Show();
+        if(!field.revealed||field.Password!="test-only-password"||field.masked.Password.Length!=0)throw new InvalidOperationException("Password reveal failed");
+        field.visible.Text="edited-test-password";field.Hide();
+        if(field.revealed||field.Password!="edited-test-password"||field.visible.Text.Length!=0)throw new InvalidOperationException("Password hide failed");
+        field.Show();field.Clear();
+        if(field.Password.Length!=0||field.revealed)throw new InvalidOperationException("Password clear failed");
+    }
     public void Clear()
     {
         masked.Clear();visible.Clear();Hide();
