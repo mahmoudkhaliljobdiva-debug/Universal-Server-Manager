@@ -1,16 +1,3 @@
 <Application x:Class="UniversalServerManager.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ShutdownMode="OnMainWindowClose">
-  <Application.Resources>
-    <Style TargetType="Button">
-      <Setter Property="Padding" Value="12,7"/>
-      <Setter Property="Margin" Value="0,0,8,0"/>
-      <Setter Property="Background" Value="White"/>
-      <Setter Property="Foreground" Value="#253447"/>
-      <Setter Property="BorderBrush" Value="#D7DCE3"/>
-      <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-    <Style TargetType="TextBox">
-      <Setter Property="Padding" Value="7"/>
-      <Setter Property="Margin" Value="0,3,0,8"/>
-    </Style>
-  </Application.Resources>
+  <Application.Resources/>
 </Application>
