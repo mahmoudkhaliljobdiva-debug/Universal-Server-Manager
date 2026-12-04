@@ -164,7 +164,7 @@ public sealed class MainWindow : Window
         {
             Line(p);p.Children.Add(Text(s.Name,15,true));Note(p,s.User+"@"+s.Host+":"+s.Port+" · "+s.Env);
             var row=Row();row.Children.Add(AsyncButton("Test / refresh",()=>Run(s,"health")));row.Children.Add(Button("Edit",()=>Edit(s)));
-            row.Children.Add(Button("Remove",()=>{if(running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){try{CredentialVault.Delete(s);Data.Servers.Remove(s);Save();Render();}catch{message.Text="Unable to remove protected credentials."; }}}));p.Children.Add(row);
+            row.Children.Add(Button("Remove",()=>{if(bulkRunning||running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){try{CredentialVault.Delete(s);Data.Servers.Remove(s);Save();Render();}catch{message.Text="Unable to remove protected credentials."; }}}));p.Children.Add(row);
         }
         Note(p,"Supports existing OpenSSH keys, SSH passwords or explicit key files. Optional su/sudo escalation. Credentials are encrypted for this Windows user. Only connect to authorized hosts.");
     }
@@ -195,7 +195,7 @@ public sealed class MainWindow : Window
     }
     void Edit(Server? old, Server? preset = null)
     {
-        if(old!=null&&running.Contains(old.Id)){message.Text="Wait for the operation to finish.";return;}
+        if(old!=null&&(bulkRunning||running.Contains(old.Id))){message.Text="Wait for the operation to finish.";return;}
         ServerSecrets saved;
         try{saved=old==null?new():CredentialVault.Get(old);}
         catch{MessageBox.Show(this,"Cannot read saved credentials. Check the Windows account and local credential vault.","Credentials");return;}
@@ -272,7 +272,7 @@ public sealed class MainWindow : Window
     void DiskCleanup()
     {
         var p=Card(body);Heading(p,"Disk Cleanup · bulk actions");
-        Note(p,"Select the servers to inspect or maintain. Scans may be I/O intensive. No files, volumes, images or containers are automatically deleted.");
+        Note(p,"Select the servers to inspect or maintain. Scans may be I/O intensive. Only unused Docker build cache can be removed automatically; no arbitrary files, volumes, images or containers.");
         var controls=Row();
         controls.Children.Add(Button("Select all",()=>{if(bulkRunning)return;foreach(var s in Data.Servers)bulkSelected.Add(s.Id);Render();}));
         controls.Children.Add(Button("Clear selection",()=>{if(bulkRunning)return;bulkSelected.Clear();Render();}));
@@ -363,7 +363,7 @@ public sealed class MainWindow : Window
     }
     async Task<string> Run(Server s,string a,bool approved=false)
     {
-        if(closing.IsCancellationRequested||installingUpdate||running.Contains(s.Id)||(bulkRunning&&!approved))return "Skipped";
+        if(closing.IsCancellationRequested||installingUpdate||!Data.Servers.Contains(s)||running.Contains(s.Id)||(bulkRunning&&!approved))return "Skipped";
         if(a=="autoprune"&&(!approved||!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)))return "Skipped";
         if(a=="prune"&&!approved&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return "Skipped";
         running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
