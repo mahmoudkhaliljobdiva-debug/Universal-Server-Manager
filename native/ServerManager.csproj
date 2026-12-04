@@ -9,5 +9,24 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishTrimmed>false</PublishTrimmed>
+    <ApplicationIcon>$(MSBuildProjectDirectory)/obj/branding/ServerManager.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/ServerManager.ico.base64" LogicalName="USM.BrandIcon" />
+  </ItemGroup>
+  <UsingTask TaskName="DecodeUsmIcon" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputFile ParameterType="System.String" Required="true"/>
+      <OutputFile ParameterType="System.String" Required="true"/>
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(OutputFile));
+        System.IO.File.WriteAllBytes(OutputFile, System.Convert.FromBase64String(System.IO.File.ReadAllText(InputFile).Trim()));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateUsmIcon" BeforeTargets="PrepareForBuild" Inputs="$(MSBuildProjectDirectory)/Assets/ServerManager.ico.base64" Outputs="$(ApplicationIcon)">
+    <DecodeUsmIcon InputFile="$(MSBuildProjectDirectory)/Assets/ServerManager.ico.base64" OutputFile="$(ApplicationIcon)" />
+  </Target>
 </Project>
