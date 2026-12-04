@@ -17,6 +17,11 @@ public sealed class MainWindow : Window
     readonly HashSet<string> running = new();
     readonly SemaphoreSlim slots = new(5);
     bool refreshing;
+    bool bulkRunning;
+    readonly HashSet<string> bulkSelected = new();
+    string bulkAction = "scan";
+    int bulkDone, bulkTotal;
+    string bulkSummary = "";
     bool checkingUpdate, installingUpdate;
     NativeRelease? availableUpdate;
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
@@ -28,7 +33,7 @@ public sealed class MainWindow : Window
     string? target;
     string action = "health";
     static readonly string[] Environments = ["Development", "Testing", "Staging", "Production", "Personal", "Custom"];
-    static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup" };
+    static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup", ["scan"]="Scan disk / largest root directories", ["oldlogs"]="Inspect logs older than 30 days", ["dockerfs"]="Docker filesystem usage" };
     static readonly Brush Gray = AppAppearance.Muted, Green = AppAppearance.Success, Amber = AppAppearance.Warning, Red = AppAppearance.Danger, Ink = AppAppearance.Ink, BorderColor = AppAppearance.Border;
     static Brush Brush(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
     static readonly List<Server> Demo = [
@@ -57,7 +62,7 @@ public sealed class MainWindow : Window
         var brand = Row(); brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
         brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
         var nav = Row(); nav.Margin = new Thickness(0,15,0,8);
-        foreach(var name in new[]{"Overview","Servers","Maintenance","Schedules","History","Settings"})
+        foreach(var name in new[]{"Overview","Servers","Maintenance","Disk Cleanup","Schedules","History","Settings"})
             nav.Children.Add(Button(name,()=>{page=name; Render();}));
         header.Children.Add(nav);
         var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10);
@@ -67,7 +72,7 @@ public sealed class MainWindow : Window
         message.Foreground = Amber; header.Children.Add(message);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(24,0,24,24), Content=body };
         root.Children.Add(scroll);
-        timer.Tick += async (_,_) => await RefreshAll();
+        timer.Tick += async (_,_) => await RefreshAll(true);
         Loaded += async (_,_) => { appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
@@ -113,7 +118,7 @@ public sealed class MainWindow : Window
     void Render()
     {
         body.Children.Clear();
-        switch(page) {case "Servers":Servers();break;case "Maintenance":Maintenance();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
+        switch(page) {case "Servers":Servers();break;case "Maintenance":Maintenance();break;case "Disk Cleanup":DiskCleanup();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
     }
     void Overview()
     {
@@ -121,7 +126,7 @@ public sealed class MainWindow : Window
         var controls=Row();
         controls.Children.Add(Button(demo?"Show my servers":"Show demo",()=>{demo=!demo;Render();}));
         controls.Children.Add(Button("+ Add server",()=>Edit(null)));
-        if(!demo)controls.Children.Add(AsyncButton("Refresh all",RefreshAll));
+        if(!demo)controls.Children.Add(AsyncButton("Refresh all",()=>RefreshAll()));
         p.Children.Add(controls);
         var list=demo?Demo:Data.Servers;
         var kpis=Columns(3);int healthy=list.Count(s=>Status(s).Label=="Healthy");
@@ -231,7 +236,7 @@ public sealed class MainWindow : Window
                 if(method=="OpenSSH"&&ssh.Password.Length>0)method="Password";
                 var s=new Server{Name=name.Text.Trim(),Host=host.Text.Trim(),User=user.Text.Trim(),Port=number,Env=(string?)env.SelectedItem??"Development",
                     Authentication=method,KeyPath=key.Text.Trim(),HostFingerprint=fingerprint.Text.Trim(),Elevation=mode,ElevationUser=asUser.Text.Trim(),ElevateMonitoring=monitoring.IsChecked==true};
-                if(same)s.Id=old!.Id;
+                if(same){s.Id=old!.Id;s.LastAutoCleanupAttempt=old.LastAutoCleanupAttempt;} // Editing requires reauthorizing automatic cleanup.
                 if(!same&&old!=null&&s.HostFingerprint==old.HostFingerprint)s.HostFingerprint="";
                 if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter valid server details and, if provided, a SHA256 fingerprint.");return;}
                 var secrets=new ServerSecrets(method=="Password"?Pick(ssh.Password,saved.SshPassword):"",method=="Private key file"?Pick(keyPass.Password,saved.KeyPassphrase):"",mode=="None"?"":Pick(elevated.Password,saved.ElevationPassword));
@@ -264,35 +269,141 @@ public sealed class MainWindow : Window
     }
     static void Output(StackPanel p,string output)
     {p.Children.Add(new TextBox{Text=string.IsNullOrEmpty(output)?"No command executed yet.":output,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=12,Background=Brush("#18212F"),Foreground=Brushes.White,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,AcceptsReturn=true});}
-    async Task RefreshAll()
+    void DiskCleanup()
     {
-        if(refreshing||installingUpdate)return;refreshing=true;
-        try{await Task.WhenAll(Data.Servers.ToArray().Select(s=>Run(s,"health")));}finally{refreshing=false;Render();}
+        var p=Card(body);Heading(p,"Disk Cleanup · bulk actions");
+        Note(p,"Select the servers to inspect or maintain. Scans may be I/O intensive. No files, volumes, images or containers are automatically deleted.");
+        var controls=Row();
+        controls.Children.Add(Button("Select all",()=>{if(bulkRunning)return;foreach(var s in Data.Servers)bulkSelected.Add(s.Id);Render();}));
+        controls.Children.Add(Button("Clear selection",()=>{if(bulkRunning)return;bulkSelected.Clear();Render();}));
+        p.Children.Add(controls);
+        foreach(var s in Data.Servers.ToArray())
+        {
+            Line(p);var row=new DockPanel();
+            var check=new CheckBox{Content=s.Name+" · "+s.Env+" · Disk "+(s.Disk is null?"N/A":s.Disk+"%"),IsChecked=bulkSelected.Contains(s.Id),IsEnabled=!bulkRunning,VerticalAlignment=VerticalAlignment.Center};
+            check.Checked+=(_,_)=>bulkSelected.Add(s.Id);check.Unchecked+=(_,_)=>bulkSelected.Remove(s.Id);
+            var auto=Button(s.AutoCleanup?"Auto-clean: On":"Auto-clean: Off",()=>ToggleCleanup(s));auto.IsEnabled=!bulkRunning&&!running.Contains(s.Id);
+            DockPanel.SetDock(auto,Dock.Right);row.Children.Add(auto);row.Children.Add(check);p.Children.Add(row);
+            if(s.LastAutoCleanupAttempt is DateTimeOffset at)Note(p,"Last automatic attempt: "+at.ToLocalTime().ToString("g"));
+        }
+        var options=Actions.Where(x=>x.Key is "health" or "disk" or "scan" or "docker" or "dockerfs" or "logs" or "oldlogs" or "journal" or "prune").ToArray();
+        var op=new ComboBox{ItemsSource=options,DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=bulkAction,IsEnabled=!bulkRunning,Padding=new Thickness(7),Margin=new Thickness(0,12,0,8)};
+        op.SelectionChanged+=(_,_)=>bulkAction=op.SelectedValue as string??"scan";p.Children.Add(op);
+        var run=AsyncButton("Run selected servers",RunBulk);run.IsEnabled=!bulkRunning;p.Children.Add(run);
+        if(bulkTotal>0)
+        {
+            p.Children.Add(new ProgressBar{Minimum=0,Maximum=bulkTotal,Value=bulkDone,Height=10,Margin=new Thickness(0,12,0,6)});
+            p.Children.Add(Text(bulkDone+" / "+bulkTotal+" finished · "+bulkSummary,12,false,Gray));
+        }
+        var policy=Card(body);Heading(policy,"Automatic cleanup policy");
+        Note(policy,"Threshold: 80% · Cooldown: 24 hours per server · Cache age: over 24 hours · Production excluded. Only the local Docker daemon is eligible, and only if its own filesystem is at least 80% used. Automatic cleanup is off until individually authorized. The app must stay open, connected to the network, with monitoring running.");
+        policy.Children.Add(Button(timer.IsEnabled?"Stop monitoring":"Start monitoring",()=>{if(timer.IsEnabled)timer.Stop();else timer.Start();Render();}));
+        var output=Card(body);Heading(output,"Last operation output");Output(output,lastOutput);
     }
-    async Task Run(Server s,string a)
+    void ToggleCleanup(Server s)
     {
-        if(closing.IsCancellationRequested||installingUpdate||running.Contains(s.Id))return;
-        if(a=="prune"&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        if(running.Contains(s.Id)||bulkRunning||installingUpdate)return;
+        if(!s.AutoCleanup)
+        {
+            if(string.Equals(s.Env,"Production",StringComparison.OrdinalIgnoreCase)){message.Text="Automatic cleanup is not allowed on Production.";return;}
+            if(MessageBox.Show(this,"Authorize automatic removal of unused Docker build cache older than 24 hours on "+s.Name+" ("+s.Host+") whenever disk and Docker filesystem usage reach 80%? At most one attempt per 24 hours while monitoring is active. This may slow builds. No other data will be deleted.","Authorize automatic cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        }
+        bool old=s.AutoCleanup;s.AutoCleanup=!old;
+        try{store.Save();message.Text=s.Name+" · Automatic cleanup "+(s.AutoCleanup?"enabled":"disabled");}
+        catch{s.AutoCleanup=old;message.Text="Could not persist cleanup authorization.";}
+        Render();
+    }
+    async Task RunBulk()
+    {
+        if(bulkRunning||refreshing||installingUpdate||running.Count>0){message.Text="Wait for existing operations to finish.";return;}
+        var selected=Data.Servers.Where(s=>bulkSelected.Contains(s.Id)).ToArray();
+        if(selected.Length==0){message.Text="Select at least one server.";return;}
+        string a=bulkAction;
+        if(a=="prune"&&MessageBox.Show(this,"Remove unused Docker build cache on these "+selected.Length+" authorized servers?\n\n"+string.Join("\n",selected.Select(s=>s.Name+" · "+s.Host))+"\n\nFuture builds may take longer.","Confirm bulk cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        bulkRunning=true;bulkDone=0;bulkTotal=selected.Length;bulkSummary="Running";Render();
+        int ok=0,failed=0,skipped=0;
+        try
+        {
+            // Sequential destructive operations reduce blast radius; read-only checks use the same conservative queue.
+            foreach(var s in selected)
+            {
+                if(closing.IsCancellationRequested)break;
+                string outcome=await Run(s,a,true);
+                if(outcome=="Completed")ok++;else if(outcome=="Skipped")skipped++;else failed++;
+                bulkDone++;bulkSummary=$"{ok} completed · {failed} failed · {skipped} skipped";Render();
+            }
+        }
+        finally{bulkRunning=false;message.Text="Bulk actions: "+bulkSummary;Render();}
+    }
+    async Task RefreshAll(bool scheduled=false)
+    {
+        if(refreshing||bulkRunning||installingUpdate)return;refreshing=true;
+        try
+        {
+            var servers=Data.Servers.ToArray();
+            await Task.WhenAll(servers.Select(s=>Run(s,"health")));
+            if(scheduled&&timer.IsEnabled&&!closing.IsCancellationRequested)
+            {
+                foreach(var s in servers)
+                {
+                    if(!timer.IsEnabled||closing.IsCancellationRequested)break;
+                    if(Data.Servers.Contains(s)&&CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow))
+                        await Run(s,"autoprune",true);
+                }
+            }
+        }
+        finally{refreshing=false;Render();}
+    }
+    void ApplyHealth(Server s,Result result)
+    {
+        var m=result.ExitCode==0?adapter.ParseHealth(result.Output):new Metrics(null,null,null);
+        s.Disk=m.Disk;s.Inodes=m.Inodes;s.Ram=m.Ram;
+        s.Status=result.ExitCode!=0?"Failed":m.Disk is null||m.Inodes is null||m.Ram is null?"Partial":"Connected";
+        s.Last=DateTimeOffset.Now.ToString("u");
+    }
+    async Task<string> Run(Server s,string a,bool approved=false)
+    {
+        if(closing.IsCancellationRequested||installingUpdate||running.Contains(s.Id)||(bulkRunning&&!approved))return "Skipped";
+        if(a=="autoprune"&&(!approved||!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)))return "Skipped";
+        if(a=="prune"&&!approved&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return "Skipped";
         running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
         try
         {
             await slots.WaitAsync(closing.Token);acquired=true;
             Result result;
-            if(a=="prune")
+            if(a is "prune" or "autoprune")
             {
-                var before=await adapter.ExecuteAsync(s,"docker",closing.Token);
-                if(before.ExitCode!=0)throw new InvalidOperationException("Preflight failed:\n"+before.Output);
+                bool automatic=a=="autoprune";
+                if(automatic)
+                {
+                    if(!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)){status="Skipped";return status;}
+                    var previous=s.LastAutoCleanupAttempt;s.LastAutoCleanupAttempt=DateTimeOffset.UtcNow;
+                    try{store.Save();}catch{s.LastAutoCleanupAttempt=previous;throw new InvalidOperationException("Automatic cleanup aborted: unable to persist cooldown.");}
+                }
+                var before=await adapter.ExecuteAsync(s,"health",closing.Token);
+                ApplyHealth(s,before);output="BEFORE HEALTH\n"+before.Output;
+                if(before.ExitCode!=0)throw new InvalidOperationException("Health preflight failed; cleanup not executed.");
+                if(automatic&&(s.Status!="Connected"||s.Disk is null||s.Disk<CleanupPolicy.Threshold||!timer.IsEnabled))
+                {status="Skipped";output+="\nAutomatic cleanup skipped: health threshold no longer satisfied.";return status;}
+                var docker=await adapter.ExecuteAsync(s,automatic?"dockerfs":"docker",closing.Token);
+                output+="\nBEFORE DOCKER\n"+docker.Output;
+                if(docker.ExitCode!=0)throw new InvalidOperationException("Docker preflight failed; cleanup not executed.");
+                if(automatic&&!timer.IsEnabled){status="Skipped";return status;}
                 var cleanup=await adapter.ExecuteAsync(s,a,closing.Token);
-                output="BEFORE\n"+before.Output+"\nCLEANUP\n"+cleanup.Output;
-                var after=await adapter.ExecuteAsync(s,"docker",closing.Token);
-                result=new(cleanup.ExitCode!=0?cleanup.ExitCode:after.ExitCode,output+"\nAFTER\n"+after.Output);
-            }else result=await adapter.ExecuteAsync(s,a,closing.Token);
-            output=result.Output;status=result.ExitCode==0?"Completed":"Failed";
-            if(a=="health")
+                output+="\nCLEANUP\n"+cleanup.Output;
+                var after=await adapter.ExecuteAsync(s,"health",closing.Token);
+                ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
+                var dockerAfter=await adapter.ExecuteAsync(s,automatic?"dockerfs":"docker",closing.Token);
+                output+="\nAFTER DOCKER\n"+dockerAfter.Output;
+                result=new(cleanup.ExitCode!=0?cleanup.ExitCode:after.ExitCode!=0?after.ExitCode:dockerAfter.ExitCode,output);
+                if(automatic&&cleanup.ExitCode==0&&cleanup.Output.Contains("USM_AUTO_SKIPPED:"))status="Skipped";
+                else status=result.ExitCode==0?"Completed":"Failed";
+            }
+            else
             {
-                var m=result.ExitCode==0?adapter.ParseHealth(output):new Metrics(null,null,null);
-                s.Disk=m.Disk;s.Inodes=m.Inodes;s.Ram=m.Ram;s.Status=result.ExitCode!=0?"Failed":m.Disk is null||m.Inodes is null||m.Ram is null?"Partial":"Connected";
-                s.Last=DateTimeOffset.Now.ToString("u");
+                result=await adapter.ExecuteAsync(s,a,closing.Token);
+                output=result.Output;status=result.ExitCode==0?"Completed":"Failed";
+                if(a=="health")ApplyHealth(s,result);
             }
         }
         catch(Exception ex){output+="\n"+ex.Message;if(a=="health"){s.Status="Failed";s.Disk=s.Inodes=s.Ram=null;s.Last=DateTimeOffset.Now.ToString("u");}}
@@ -302,18 +413,20 @@ public sealed class MainWindow : Window
             running.Remove(s.Id);
             if(!closing.IsCancellationRequested)
             {
+                if(output.Length>120000)output=output[..120000]+"\n[Output truncated]";
                 Data.History.Insert(0,new(DateTimeOffset.Now.ToString("u"),s.Name,a,status,output));
                 if(Data.History.Count>200)Data.History.RemoveRange(200,Data.History.Count-200);
                 lastOutput=status+"\n"+output;message.Text=s.Name+" · "+a+" · "+status;Save();Render();
             }
         }
+        return status;
     }
     void Schedules()
     {
         var p=Card(body);Heading(p,"Local monitoring schedule");
         p.Children.Add(Text("Refresh all configured servers every 15 minutes."));
         p.Children.Add(Button(timer.IsEnabled?"Stop monitoring":"Start monitoring",()=>{if(timer.IsEnabled)timer.Stop();else timer.Start();Render();}));
-        Note(p,"Read-only monitoring while this app is open. No scheduled cleanup; computer and network must be available.");
+        Note(p,"Monitoring runs while this app is open. Automatic Docker cache cleanup runs only on explicitly enabled non-Production servers at 80% disk usage. Computer and network must be available.");
     }
     void History()
     {
@@ -362,7 +475,7 @@ public sealed class MainWindow : Window
         if(installingUpdate||checkingUpdate)return;
         await CheckUpdate(true);
         if(availableUpdate==null||closing.IsCancellationRequested)return;
-        if(running.Count>0||refreshing){message.Text="Wait for server operations to finish before updating.";return;}
+        if(running.Count>0||refreshing||bulkRunning){message.Text="Wait for server operations to finish before updating.";return;}
         installingUpdate=true;bool monitoring=timer.IsEnabled;timer.Stop();updateTimer.Stop();
         try
         {
