@@ -12,7 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 namespace UniversalServerManager;
 
-public sealed record NativeRelease(Version Version, string Tag, long ExeId, long Size, long HashId);
+public sealed record NativeRelease(Version Version, string Tag, long ExeId, long Size, long HashId, bool PublicAccess);
 public sealed record DownloadProgress(long Received, long Total);
 public static class NativeUpdater
 {
@@ -40,22 +40,30 @@ public static class NativeUpdater
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch{throw new InvalidOperationException("Update access is not configured. Open Settings → Configure update access to save your authorized read-only token, or use an existing GitHub CLI login.");}
     }
-    static async Task<HttpResponseMessage> Get(string endpoint,string token,string accept,CancellationToken ct)
+    static async Task<HttpResponseMessage> Get(string endpoint,string? token,string accept,CancellationToken ct)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,"https://api.github.com/repos/"+Repo+endpoint);
-        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+        if(!string.IsNullOrEmpty(token))request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         request.Headers.UserAgent.ParseAdd("UniversalServerManager/1.0");
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.Add("X-GitHub-Api-Version","2022-11-28");
         var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
-        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new InvalidOperationException("Update service returned HTTP "+status+". Check Settings → Configure update access, repository permission and network.");}
+        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new HttpRequestException("Update service returned HTTP "+status+".",null,(System.Net.HttpStatusCode)status);}
         if(response.RequestMessage?.RequestUri?.Scheme!="https"){response.Dispose();throw new InvalidOperationException("Insecure redirect rejected.");}
         return response;
     }
     public static async Task<NativeRelease?> CheckAsync(CancellationToken ct)
     {
-        string token=await Token(ct);
-        using var response=await Get("/releases?per_page=100",token,"application/vnd.github+json",ct);
+        string? token=null;
+        HttpResponseMessage reply;
+        try{reply=await Get("/releases?per_page=100",null,"application/vnd.github+json",ct);}
+        catch(HttpRequestException e) when(e.StatusCode==System.Net.HttpStatusCode.NotFound||e.StatusCode==System.Net.HttpStatusCode.Unauthorized)
+        {
+            try{token=await Token(ct);}
+            catch(InvalidOperationException){throw new InvalidOperationException("The update repository is not publicly accessible yet. Contact the application publisher.");}
+            reply=await Get("/releases?per_page=100",token,"application/vnd.github+json",ct);
+        }
+        using var response=reply;
         using var stream=await response.Content.ReadAsStreamAsync(ct);
         using var json=await JsonDocument.ParseAsync(stream,cancellationToken:ct);
         NativeRelease? best=null;
@@ -74,7 +82,7 @@ public static class NativeUpdater
                 if(name=="ServerManager.exe"){exe=asset.GetProperty("id").GetInt64();size=asset.GetProperty("size").GetInt64();}
                 if(name=="SHA256.txt"&&asset.GetProperty("size").GetInt64()<=1024)hash=asset.GetProperty("id").GetInt64();
             }
-            if(exe>0&&hash>0&&size>0&&size<=MaxSize)best=new(normalized,tag,exe,size,hash);
+            if(exe>0&&hash>0&&size>0&&size<=MaxSize)best=new(normalized,tag,exe,size,hash,token==null);
         }
         return best;
     }
@@ -82,7 +90,7 @@ public static class NativeUpdater
     {
         string target=Environment.ProcessPath??throw new InvalidOperationException("Executable path is unavailable.");
         string staged=Path.Combine(Path.GetDirectoryName(target)!, ".usm-update-"+Guid.NewGuid().ToString("N")+".tmp");
-        string token=await Token(ct);
+        string? token=release.PublicAccess?null:await Token(ct);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));ct=timeout.Token;
         try
         {
