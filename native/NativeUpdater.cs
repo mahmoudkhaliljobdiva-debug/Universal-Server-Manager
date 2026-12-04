@@ -22,6 +22,8 @@ public static class NativeUpdater
     public static Version Current => Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0,0,0,0);
     static async Task<string> Token(CancellationToken ct)
     {
+        string saved=CredentialVault.UpdateToken();
+        if(!string.IsNullOrEmpty(saved))return saved;
         var psi = new ProcessStartInfo("gh") { UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
         psi.ArgumentList.Add("auth"); psi.ArgumentList.Add("token"); psi.ArgumentList.Add("--hostname"); psi.ArgumentList.Add("github.com");
         try
@@ -36,7 +38,7 @@ public static class NativeUpdater
             return token;
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch{throw new InvalidOperationException("Update access is not configured. Ask your administrator to configure the authorized GitHub CLI session on this PC. No token is stored by this app.");}
+        catch{throw new InvalidOperationException("Update access is not configured. Open Settings → Configure update access to save your authorized read-only token, or use an existing GitHub CLI login.");}
     }
     static async Task<HttpResponseMessage> Get(string endpoint,string token,string accept,CancellationToken ct)
     {
@@ -46,7 +48,7 @@ public static class NativeUpdater
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.Add("X-GitHub-Api-Version","2022-11-28");
         var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
-        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new InvalidOperationException("Update service returned HTTP "+status+". Check account access and network.");}
+        if(!response.IsSuccessStatusCode){int status=(int)response.StatusCode;response.Dispose();throw new InvalidOperationException("Update service returned HTTP "+status+". Check Settings → Configure update access, repository permission and network.");}
         if(response.RequestMessage?.RequestUri?.Scheme!="https"){response.Dispose();throw new InvalidOperationException("Insecure redirect rejected.");}
         return response;
     }
