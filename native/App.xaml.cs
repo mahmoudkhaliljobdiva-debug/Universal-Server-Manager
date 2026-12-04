@@ -19,7 +19,7 @@ public partial class App : Application
                 AppAppearance.Apply("System");
                 window.Close(); Shutdown(0);
             }
-            catch(Exception ex) { Console.Error.WriteLine(ex); Shutdown(1); }
+            catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
             return;
         }
         try { MainWindow = new MainWindow(new StateStore()); MainWindow.Show(); }
