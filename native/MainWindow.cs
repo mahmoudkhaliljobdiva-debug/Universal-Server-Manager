@@ -159,25 +159,72 @@ public sealed class MainWindow : Window
         {
             Line(p);p.Children.Add(Text(s.Name,15,true));Note(p,s.User+"@"+s.Host+":"+s.Port+" · "+s.Env);
             var row=Row();row.Children.Add(AsyncButton("Test / refresh",()=>Run(s,"health")));row.Children.Add(Button("Edit",()=>Edit(s)));
-            row.Children.Add(Button("Remove",()=>{if(running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){Data.Servers.Remove(s);Save();Render();}}));p.Children.Add(row);
+            row.Children.Add(Button("Remove",()=>{if(running.Contains(s.Id)){message.Text="Wait for the operation to finish.";return;}if(MessageBox.Show(this,"Remove local server configuration?","Confirm",MessageBoxButton.YesNo)==MessageBoxResult.Yes){try{CredentialVault.Delete(s);Data.Servers.Remove(s);Save();Render();}catch{message.Text="Unable to remove protected credentials."; }}}));p.Children.Add(row);
         }
-        Note(p,"Uses Windows OpenSSH and existing verified known_hosts. No password storage. Only connect to authorized hosts.");
+        Note(p,"Supports existing OpenSSH keys, SSH passwords or explicit key files. Optional su/sudo escalation. Credentials are encrypted for this Windows user. Only connect to authorized hosts.");
     }
     void Edit(Server? old)
     {
         if(old!=null&&running.Contains(old.Id)){message.Text="Wait for the operation to finish.";return;}
-        var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=470,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
-        var p=new StackPanel{Margin=new Thickness(22)};w.Content=p;
+        ServerSecrets saved;
+        try{saved=old==null?new():CredentialVault.Get(old);}
+        catch{MessageBox.Show(this,"Cannot read saved credentials. Check the Windows account and local credential vault.","Credentials");return;}
+        var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=570,Height=780,MaxHeight=SystemParameters.WorkArea.Height-30,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var p=new StackPanel{Margin=new Thickness(22)};w.Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        Heading(p,"Connection");
         var name=Field(p,"Server name",old?.Name??"");var host=Field(p,"Host / IP",old?.Host??"");var user=Field(p,"SSH username",old?.User??"");var port=Field(p,"SSH port",(old?.Port??22).ToString());
         p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??"Development");p.Children.Add(env);
-        Note(p,"Adapter: Linux / OpenSSH. Verify the host fingerprint separately before connecting.");
+        Line(p);Heading(p,"SSH authentication");
+        p.Children.Add(Text("Authentication method",12,false,Gray));
+        var auth=Combo(new[]{"OpenSSH","Password","Private key file"},old?.Authentication??"OpenSSH");p.Children.Add(auth);
+        PasswordBox Secret(string label,string existing)
+        {
+            p.Children.Add(Text(label+(existing.Length>0?" (saved; blank keeps existing)":""),12,false,Gray));
+            var b=new PasswordBox{Margin=new Thickness(0,3,0,8),Padding=new Thickness(7),MaxLength=2048};p.Children.Add(b);return b;
+        }
+        var ssh=Secret("SSH password (optional)",saved.SshPassword);
+        var key=Field(p,"Private key file path (optional)",old?.KeyPath??"");
+        var keyPass=Secret("Private key passphrase (optional)",saved.KeyPassphrase);
+        var fingerprint=Field(p,"Verified host key fingerprint (SHA256)",old?.HostFingerprint??"");
+        Note(p,"OpenSSH uses your existing keys/agent and known_hosts. Password or explicit key-file mode uses an independently verified SHA256 fingerprint. A first test with an empty fingerprint reports the offered fingerprint without sending credentials.");
+        Line(p);Heading(p,"Privilege escalation");
+        p.Children.Add(Text("Mode",12,false,Gray));var elevation=Combo(new[]{"None","Sudo","Su"},old?.Elevation??"None");p.Children.Add(elevation);
+        var asUser=Field(p,"Switch to user",old?.ElevationUser??"root");
+        var elevated=Secret("su / sudo password (optional for sudo)",saved.ElevationPassword);
+        var monitoring=new CheckBox{Content="Also elevate read-only health checks",IsChecked=old?.ElevateMonitoring??false,Margin=new Thickness(0,8,0,8)};p.Children.Add(monitoring);
+        Note(p,"None is recommended. Sudo can use the SSH password or a separate password; blank uses passwordless sudo when no SSH password is saved. Su requires the target user's password and password or explicit key-file SSH mode. Privileged operations must be authorized on the server.");
+        var clear=new CheckBox{Content="Clear saved passwords (new values below are retained)",Margin=new Thickness(0,5,0,12)};p.Children.Add(clear);
         p.Children.Add(Button("Save",()=>{
-            if(!int.TryParse(port.Text,out var number)){MessageBox.Show(w,"Invalid port.");return;}
-            var s=new Server{Name=name.Text.Trim(),Host=host.Text.Trim(),User=user.Text.Trim(),Port=number,Env=(string?)env.SelectedItem??"Development"};
-            if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter a valid name, hostname, username and port.");return;}
-            if(old!=null){s.Id=old.Id;int index=Data.Servers.IndexOf(old);if(index<0)return;Data.Servers[index]=s;}else Data.Servers.Add(s);
-            Save();demo=false;w.Close();Render();
-        }));w.ShowDialog();
+            try
+            {
+                if(!int.TryParse(port.Text,out var number)){MessageBox.Show(w,"Invalid port.");return;}
+                bool same=old!=null&&old.Host==host.Text.Trim()&&old.User==user.Text.Trim()&&old.Port==number;
+                bool keep=same&&clear.IsChecked!=true;
+                string Pick(string typed,string previous)=>typed.Length>0?typed:keep?previous:"";
+                var method=(string?)auth.SelectedItem??"OpenSSH";
+                var mode=(string?)elevation.SelectedItem??"None";
+                if(method=="OpenSSH"&&ssh.Password.Length>0)method="Password";
+                var s=new Server{Name=name.Text.Trim(),Host=host.Text.Trim(),User=user.Text.Trim(),Port=number,Env=(string?)env.SelectedItem??"Development",
+                    Authentication=method,KeyPath=key.Text.Trim(),HostFingerprint=fingerprint.Text.Trim(),Elevation=mode,ElevationUser=asUser.Text.Trim(),ElevateMonitoring=monitoring.IsChecked==true};
+                if(same)s.Id=old!.Id;
+                if(!same&&old!=null&&s.HostFingerprint==old.HostFingerprint)s.HostFingerprint="";
+                if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter valid server details and, if provided, a SHA256 fingerprint.");return;}
+                var secrets=new ServerSecrets(method=="Password"?Pick(ssh.Password,saved.SshPassword):"",method=="Private key file"?Pick(keyPass.Password,saved.KeyPassphrase):"",mode=="None"?"":Pick(elevated.Password,saved.ElevationPassword));
+                if(method=="Password"&&secrets.SshPassword.Length==0){MessageBox.Show(w,"Enter an SSH password, or select OpenSSH/key file.");return;}
+                if(method=="Private key file"&&!System.IO.File.Exists(s.KeyPath)){MessageBox.Show(w,"Select an existing private key file.");return;}
+                if(mode=="Su"&&secrets.ElevationPassword.Length==0){MessageBox.Show(w,"Enter the target user's su password.");return;}
+                if(method=="OpenSSH"&&(mode=="Su"||mode=="Sudo"&&secrets.ElevationPassword.Length>0)){MessageBox.Show(w,"Password-based elevation requires password or explicit private-key-file authentication. OpenSSH mode supports authorized passwordless sudo.");return;}
+                CredentialVault.Save(s,secrets);
+                int index=old==null?-1:Data.Servers.IndexOf(old);
+                if(index>=0)Data.Servers[index]=s;else Data.Servers.Add(s);
+                try{store.Save();}
+                catch{if(index>=0)Data.Servers[index]=old!;else Data.Servers.Remove(s);if(same)CredentialVault.Save(old!,saved);else CredentialVault.Delete(s);throw;}
+                if(old!=null&&!same)CredentialVault.Delete(old);
+                demo=false;ssh.Clear();keyPass.Clear();elevated.Clear();w.Close();Render();
+            }
+            catch(Exception){MessageBox.Show(w,"Unable to save server settings or protected credentials. Check your local Windows profile.","Save failed");}
+        }));
+        w.ShowDialog();
     }
     void Maintenance()
     {
@@ -257,6 +304,18 @@ public sealed class MainWindow : Window
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
         var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Downloads and installation take place inside the application. Local server settings are preserved.");
         updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
+        updates.Children.Add(Button("Configure update access",ConfigureUpdateAccess));
+    }
+    void ConfigureUpdateAccess()
+    {
+        var dialog=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title="Update access",Width=500,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var p=new StackPanel{Margin=new Thickness(22)};dialog.Content=p;
+        Heading(p,"Private update access");
+        Note(p,"Enter a fine-grained, read-only access token for this application's repository (Contents: Read). Ask the repository administrator for your own authorized token. It is encrypted for this Windows user and never included in the executable or logs. Existing GitHub CLI login is also supported. Downloads never open a browser.");
+        var token=new PasswordBox{Padding=new Thickness(7),MaxLength=512,Margin=new Thickness(0,8,0,12)};p.Children.Add(token);
+        p.Children.Add(Button("Save access",()=>{try{if(string.IsNullOrWhiteSpace(token.Password)){MessageBox.Show(dialog,"Enter your authorized token.");return;}CredentialVault.SaveUpdateToken(token.Password.Trim());token.Clear();dialog.Close();message.Text="Update access saved. Click Check for updates.";}catch{MessageBox.Show(dialog,"Could not save protected update access.");}}));
+        p.Children.Add(Button("Clear saved access",()=>{try{CredentialVault.SaveUpdateToken("");dialog.Close();message.Text="Saved update token cleared.";}catch{MessageBox.Show(dialog,"Could not clear protected update access.");}}));
+        dialog.ShowDialog();
     }
     async Task CheckUpdate(bool interactive)
     {
