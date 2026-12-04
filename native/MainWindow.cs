@@ -302,9 +302,9 @@ public sealed class MainWindow : Window
         var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());
         p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}Data.Warning=a;Data.Critical=b;Save();message.Text="Settings saved.";}));
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
-        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Downloads and installation take place inside the application. Local server settings are preserved.");
+        var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Public releases download without an account or access token. Downloads and installation take place inside the application. Local server settings are preserved.");
         updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
-        updates.Children.Add(Button("Configure update access",ConfigureUpdateAccess));
+        updates.Children.Add(Button("Private repository access (optional)",ConfigureUpdateAccess));
     }
     void ConfigureUpdateAccess()
     {
