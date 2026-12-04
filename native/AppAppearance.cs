@@ -19,8 +19,11 @@ public static class AppAppearance
     {
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("USM.BrandIcon")??throw new InvalidDataException("Brand icon missing.");
         using var reader=new StreamReader(resource);
-        using var stream=new MemoryStream(Convert.FromBase64String(reader.ReadToEnd().Trim()));
-        var decoder=new IconBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+        byte[] icon=Convert.FromBase64String(reader.ReadToEnd().Trim());
+        // The generated ICO contains one PNG image. Decode that frame directly to avoid legacy icon decoder restrictions.
+        int count=BitConverter.ToInt32(icon,14), offset=BitConverter.ToInt32(icon,18);
+        using var stream=new MemoryStream(icon,offset,count,false);
+        var decoder=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
         var frame=decoder.Frames.OrderByDescending(f=>f.PixelWidth).First();
         frame.Freeze();return frame;
     }
