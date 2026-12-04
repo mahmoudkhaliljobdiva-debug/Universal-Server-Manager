@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Renci.SshNet;
+using Renci.SshNet.Common;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -29,11 +31,29 @@ public sealed class LinuxAdapter : IServerAdapter
         !string.IsNullOrWhiteSpace(s.Name) && s.Name.Length <= 100 &&
         Regex.IsMatch(s.Host, @"\A[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\z") &&
         Regex.IsMatch(s.User, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z") &&
-        s.Port is >= 1 and <= 65535 && s.Type == "Linux";
+        s.Port is >= 1 and <= 65535 && s.Type == "Linux" &&
+        s.Authentication is "OpenSSH" or "Password" or "Private key file" &&
+        s.Elevation is "None" or "Sudo" or "Su" &&
+        Regex.IsMatch(s.ElevationUser, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z") &&
+        (string.IsNullOrEmpty(s.HostFingerprint)||Regex.IsMatch(s.HostFingerprint,@"\A(?:SHA256:)?[A-Za-z0-9+/]{43}\z"));
     public async Task<Result> ExecuteAsync(Server s, string action, CancellationToken ct)
     {
         if (!Valid(s) || !Commands.TryGetValue(action, out var command))
             throw new ArgumentException("Invalid server or operation");
+        var secrets=CredentialVault.Get(s);
+        bool elevate=s.Elevation!="None" && (s.ElevateMonitoring || action is "docker" or "logs" or "journal" or "prune");
+        string elevationPassword=secrets.ElevationPassword;
+        if(s.Elevation=="Sudo"&&string.IsNullOrEmpty(elevationPassword))elevationPassword=secrets.SshPassword;
+        bool interactive=elevate&&(s.Elevation=="Su"||!string.IsNullOrEmpty(elevationPassword));
+        if(s.Authentication=="OpenSSH"&&interactive)throw new InvalidOperationException("Password-based elevation needs SSH password or an explicit private key file. For existing OpenSSH keys/agent, use passwordless sudo if authorized.");
+        if(elevate&&s.Elevation=="Su"&&string.IsNullOrEmpty(elevationPassword))throw new InvalidOperationException("Enter the target user's su password in the server settings.");
+        if(s.Authentication!="OpenSSH")
+        {
+            try { return await Task.Run(()=>RunManaged(s,command,elevate,elevationPassword,secrets,ct),ct); }
+            catch(OperationCanceledException){throw;}
+            catch(Exception ex){throw new InvalidOperationException(CredentialVault.Redact(ex.Message,secrets));}
+        }
+        if(elevate)command="sudo -n -u "+s.ElevationUser+" -- sh -c "+Quote(command);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "OpenSSH", "ssh.exe");
@@ -47,6 +67,80 @@ public sealed class LinuxAdapter : IServerAdapter
         await p.WaitForExitAsync(timeout.Token);
         var output = await stdout + "\n" + await stderr;
         return new(p.ExitCode, output);
+    }
+    static string Quote(string value)=>"'"+value.Replace("'","'\"'\"'")+"'";
+    static Result RunManaged(Server s,string command,bool elevate,string elevationPassword,ServerSecrets secrets,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var key=s.Authentication=="Private key file"
+            ? (string.IsNullOrEmpty(secrets.KeyPassphrase)?new PrivateKeyFile(s.KeyPath):new PrivateKeyFile(s.KeyPath,secrets.KeyPassphrase)) : null;
+        AuthenticationMethod auth=s.Authentication=="Password"
+            ? new PasswordAuthenticationMethod(s.User, !string.IsNullOrEmpty(secrets.SshPassword)?secrets.SshPassword:throw new InvalidOperationException("Enter an SSH password in server settings."))
+            : new PrivateKeyAuthenticationMethod(s.User,key!);
+        var info=new ConnectionInfo(s.Host,s.Port,s.User,auth){Timeout=TimeSpan.FromSeconds(15)};
+        using var client=new SshClient(info);
+        string? observed=null;
+        client.HostKeyReceived+=(_,e)=>{
+            string presented="SHA256:"+e.FingerPrintSHA256;
+            string expected=s.HostFingerprint.StartsWith("SHA256:",StringComparison.Ordinal)?s.HostFingerprint:"SHA256:"+s.HostFingerprint;
+            e.CanTrust=string.Equals(expected,presented,StringComparison.Ordinal);
+            if(!e.CanTrust)observed=presented+" ("+e.HostKeyName+")";
+        };
+        using var cancel=ct.Register(()=>{try{client.Dispose();}catch{}});
+        try{client.Connect();}
+        catch when(observed!=null){throw new InvalidOperationException("SSH host key not trusted. Presented fingerprint: "+observed+". Verify independently with your administrator, then save the verified fingerprint in server settings. No password was sent.");}
+        ct.ThrowIfCancellationRequested();
+        Result result;
+        if(elevate&&(s.Elevation=="Su"||!string.IsNullOrEmpty(elevationPassword)))
+            result=RunElevated(client,s,command,elevationPassword,ct);
+        else
+        {
+            if(elevate)command="sudo -n -u "+s.ElevationUser+" -- sh -c "+Quote(command);
+            using var cmd=client.CreateCommand(command);
+            cmd.CommandTimeout=TimeSpan.FromSeconds(75);
+            var output=cmd.Execute();
+            result=new(cmd.ExitStatus??1,output+"\n"+cmd.Error);
+        }
+        string clean=CredentialVault.Redact(result.Output,secrets);
+        if(clean.Length>65536)clean=clean[..65536]+"\n[Output truncated]";
+        return new(result.ExitCode,clean);
+    }
+    static Result RunElevated(SshClient client,Server s,string command,string password,CancellationToken ct)
+    {
+        // A PTY is required by many su/PAM installations. Never place passwords in command lines.
+        using var shell=client.CreateShellStream("dumb",160,50,0,0,8192);
+        string nonce=Guid.NewGuid().ToString("N");
+        string ready="USM_READY_"+nonce, done="USM_DONE_"+nonce, prompt="USM_PASS_"+nonce;
+        string Emit(string marker)=>"printf '\\n%s\\n' "+Quote(marker[..8])+Quote(marker[8..]);
+        var timeout=TimeSpan.FromSeconds(12);
+        shell.WriteLine("stty -echo && "+Emit(ready));
+        if(shell.Expect(new Regex(@"(?m)^"+Regex.Escape(ready)+@"\r?$"),timeout)==null)throw new InvalidOperationException("Unable to establish a safe terminal for elevation.");
+        ct.ThrowIfCancellationRequested();
+        // Capture the exit status outside su/sudo. A random line marker avoids interpreting echoed commands.
+        string invocation=s.Elevation=="Su"
+            ? "LC_ALL=C su - "+s.ElevationUser+" -c "+Quote(command)
+            : "LC_ALL=C sudo -S -k -p "+Quote(prompt)+" -u "+s.ElevationUser+" -- sh -c "+Quote(command);
+        shell.WriteLine(invocation+"; usm_rc=$?; printf '\\n%s:%s\\n' "+Quote(done[..8])+Quote(done[8..])+" \"$usm_rc\"");
+        string promptPattern=s.Elevation=="Su"?@"(?im)(?:^|\n)Password:[ \t]*":Regex.Escape(prompt);
+        string donePattern=@"(?m)^"+Regex.Escape(done)+@":([0-9]+)\r?$";
+        var combined=new Regex("(?:"+promptPattern+")|(?:"+donePattern+")");
+        string? first=shell.Expect(combined,TimeSpan.FromSeconds(25));
+        if(first==null)throw new InvalidOperationException("Elevation did not return a recognized password prompt or completion marker.");
+        var completed=Regex.Match(first,donePattern);
+        string output;
+        if(completed.Success)output=first[..completed.Index];
+        else
+        {
+            if(string.IsNullOrEmpty(password))throw new InvalidOperationException("An elevation password is required.");
+            ct.ThrowIfCancellationRequested();
+            shell.WriteLine(password);
+            string? next=shell.Expect(combined,TimeSpan.FromSeconds(75));
+            if(next==null)throw new InvalidOperationException("Elevated command timed out.");
+            completed=Regex.Match(next,donePattern);
+            if(!completed.Success)throw new InvalidOperationException("Elevation password rejected or additional authentication required.");
+            output=next[..completed.Index]; // Never log the prompt transcript.
+        }
+        return new(int.Parse(completed.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture),output);
     }
     static async Task<string> ReadLimited(StreamReader reader)
     {
