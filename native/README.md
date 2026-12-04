@@ -1,4 +1,4 @@
-# Universal Server Manager — native WPF preview (0.2.5)
+# Universal Server Manager — native WPF preview (0.2.6)
 
 This is the native Windows version, without Edge, a WebView, HTML, or a local HTTP server. The previous Go application remains in the repository root. No real server has been tested with this implementation yet.
 
@@ -41,3 +41,8 @@ Before changing repository visibility, review all branches, commit history, issu
 
 ## Server presets (0.2.5)
 Servers > + GitLab Runner opens the existing named server, or preselects the name and Staging environment in the add-server editor. Servers > Import local preset reads a user-selected JSON file with name, host, optional user, port and environment. Matching existing host/port opens its editor without replacing credentials. New servers require review and a valid SSH username before saving. No network connection is initiated by importing. Keep organization-specific presets outside the public repository and never include credentials. Existing installations retain their local server inventory when updated.
+
+## Disk Cleanup and bulk maintenance (0.2.6)
+Disk Cleanup provides per-server selection, select all/clear, sequential bulk actions with progress and per-server history, root filesystem directory scan, disk and Docker filesystem usage, large/old log inspection, and manual Docker build cache removal with confirmation and before/after checks. Scans may be I/O intensive; directory sizes are limited to the root filesystem and may omit inaccessible paths. Log inspection is read-only. No automatic log deletion or general filesystem cleanup is implemented.
+
+Automatic cleanup is off by default. Enable it individually on authorized non-Production Linux servers in Disk Cleanup, then start monitoring (15-minute ticks, app open and network available). At a successful health check of at least 80% disk usage, it rechecks fresh health, verifies the local Docker filesystem, and only prunes unused build cache older than 24 hours if that filesystem is also at least 80%. Uses the standard local Docker socket; remote/rootless/custom Docker configurations are not supported in this workflow. A persisted 24-hour cooldown is reserved before each attempt, including failures and skips. Editing a server clears authorization, retains cooldown for the same identity. No automatic volume, image, container, database or log removal. Production excluded from automation; manual authorized cleanup requires confirmation. Single app instance per Windows user/session reduces duplicate local scheduling; coordination across PCs is not implemented. Stop monitoring to prevent new scheduled operations; an already executing remote command may continue. Check History for results and before/after metrics. Smoke tests cover eligibility boundary, opt-in, Production exclusion and cooldown. Real Docker and SSH integration, full update and interactive UI testing remain required.
