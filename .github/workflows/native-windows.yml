@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: ['native/**', '.github/workflows/native-windows.yml']
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the successfully tested native version as a private prerelease
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -52,12 +57,13 @@ jobs:
             native-dist/Update.ps1
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/native-v')
+    if: startsWith(github.ref, 'refs/tags/native-v') || (github.event_name == 'push' && github.ref == 'refs/heads/native-wpf' && contains(github.event.head_commit.message, '[release-native]')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/native-wpf' || github.ref == 'refs/heads/main') && inputs.publish_preview)
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Native-ServerManager-Windows-x64
@@ -66,6 +72,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("native/ServerManager.csproj").findtext("./PropertyGroup/Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          tag="native-v$version"
           cd native-dist
           sha256sum -c SHA256.txt
-          gh release create "$GITHUB_REF_NAME" ServerManager.exe SHA256.txt Update.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; never overwrite released executables."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$tag" = "$GITHUB_REF_NAME"
+            gh release create "$tag" ServerManager.exe SHA256.txt Update.ps1 --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
+          else
+            gh release create "$tag" ServerManager.exe SHA256.txt Update.ps1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --prerelease
+          fi
