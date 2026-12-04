@@ -154,7 +154,7 @@ public sealed class MainWindow : Window
     }
     void Servers()
     {
-        var p=Card(body);Heading(p,"Servers");p.Children.Add(Button("+ Add server",()=>Edit(null)));
+        var p=Card(body);Heading(p,"Servers");var add=Row();add.Children.Add(Button("+ Add server",()=>Edit(null)));add.Children.Add(Button("+ GitLab Runner",GitLabRunnerPreset));add.Children.Add(Button("Import local preset",ImportServerPreset));p.Children.Add(add);
         foreach(var s in Data.Servers.ToArray())
         {
             Line(p);p.Children.Add(Text(s.Name,15,true));Note(p,s.User+"@"+s.Host+":"+s.Port+" · "+s.Env);
@@ -163,7 +163,32 @@ public sealed class MainWindow : Window
         }
         Note(p,"Supports existing OpenSSH keys, SSH passwords or explicit key files. Optional su/sudo escalation. Credentials are encrypted for this Windows user. Only connect to authorized hosts.");
     }
-    void Edit(Server? old)
+    void ImportServerPreset()
+    {
+        var picker=new Microsoft.Win32.OpenFileDialog{Title="Import local server preset",Filter="Server preset (*.json)|*.json",CheckFileExists=true,Multiselect=false};
+        if(picker.ShowDialog(this)!=true)return;
+        try
+        {
+            var file=new System.IO.FileInfo(picker.FileName);
+            if(file.Length>32768)throw new InvalidOperationException("Preset file is too large.");
+            using var json=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(file.FullName));
+            var root=json.RootElement;
+            string Read(string key,string fallback="")=>root.TryGetProperty(key,out var v)?v.GetString()??fallback:fallback;
+            var preset=new Server{Name=Read("name"),Host=Read("host"),User=Read("user"),Env=Read("environment","Development"),Port=root.TryGetProperty("port",out var port)?port.GetInt32():22};
+            if(string.IsNullOrWhiteSpace(preset.Name)||preset.Name.Length>100||string.IsNullOrWhiteSpace(preset.Host)||preset.Host.Length>253||preset.Port<1||preset.Port>65535||!Environments.Contains(preset.Env))throw new InvalidOperationException("Invalid server preset.");
+            var existing=Data.Servers.FirstOrDefault(x=>string.Equals(x.Host,preset.Host,StringComparison.OrdinalIgnoreCase)&&x.Port==preset.Port);
+            if(existing!=null){message.Text="This server already exists. Existing credentials and settings are preserved.";Edit(existing);return;}
+            Edit(null,preset);
+        }
+        catch(Exception ex){MessageBox.Show(this,"Could not import server preset: "+ex.Message,"Import failed");}
+    }
+    void GitLabRunnerPreset()
+    {
+        var existing=Data.Servers.FirstOrDefault(x=>string.Equals(x.Name,"GitLab Runner",StringComparison.OrdinalIgnoreCase));
+        if(existing!=null){Edit(existing);return;}
+        Edit(null,new Server{Name="GitLab Runner",Env="Staging"});
+    }
+    void Edit(Server? old, Server? preset = null)
     {
         if(old!=null&&running.Contains(old.Id)){message.Text="Wait for the operation to finish.";return;}
         ServerSecrets saved;
@@ -172,8 +197,8 @@ public sealed class MainWindow : Window
         var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=570,Height=780,MaxHeight=SystemParameters.WorkArea.Height-30,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var p=new StackPanel{Margin=new Thickness(22)};w.Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Heading(p,"Connection");
-        var name=Field(p,"Server name",old?.Name??"");var host=Field(p,"Host / IP",old?.Host??"");var user=Field(p,"SSH username",old?.User??"");var port=Field(p,"SSH port",(old?.Port??22).ToString());
-        p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??"Development");p.Children.Add(env);
+        var name=Field(p,"Server name",old?.Name??preset?.Name??"");var host=Field(p,"Host / IP",old?.Host??preset?.Host??"");var user=Field(p,"SSH username",old?.User??preset?.User??"");var port=Field(p,"SSH port",(old?.Port??preset?.Port??22).ToString());
+        p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??preset?.Env??"Development");p.Children.Add(env);
         Line(p);Heading(p,"SSH authentication");
         p.Children.Add(Text("Authentication method",12,false,Gray));
         var auth=Combo(new[]{"OpenSSH","Password","Private key file"},old?.Authentication??"OpenSSH");p.Children.Add(auth);
