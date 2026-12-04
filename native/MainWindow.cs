@@ -22,12 +22,14 @@ public sealed class MainWindow : Window
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     readonly Button updateButton = new() { Content = "Check for updates" };
     bool demo;
+    readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    readonly Dictionary<string,Button> themeButtons = new();
     string page = "Overview", search = "", filter = "All", lastOutput = "";
     string? target;
     string action = "health";
     static readonly string[] Environments = ["Development", "Testing", "Staging", "Production", "Personal", "Custom"];
     static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup" };
-    static readonly Brush Gray = Brush("#64748B"), Green = Brush("#16A34A"), Amber = Brush("#A16207"), Red = Brush("#DC2626"), Ink = Brush("#253447"), BorderColor = Brush("#E1E5EB");
+    static readonly Brush Gray = AppAppearance.Muted, Green = AppAppearance.Success, Amber = AppAppearance.Warning, Red = AppAppearance.Danger, Ink = AppAppearance.Ink, BorderColor = AppAppearance.Border;
     static Brush Brush(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
     static readonly List<Server> Demo = [
         Sample("DEV-01","Development",43,21,55), Sample("DEV-02","Development",61,32,48), Sample("STAGING-01","Staging",58,42,63),
@@ -37,10 +39,12 @@ public sealed class MainWindow : Window
     public MainWindow(StateStore store)
     {
         this.store = store; demo = Data.Servers.Count == 0;
+        Data.Theme = AppAppearance.Normalize(Data.Theme); AppAppearance.Apply(Data.Theme);
+        Icon = AppAppearance.Logo;
         Title = "Universal Server Manager · Native Windows";
         Width = 1100; Height = 780; MinWidth = 730; MinHeight = 560;
         FontFamily = new FontFamily("Segoe UI"); FontSize = 14; Foreground = Ink;
-        Background = Brush("#F7F8FA");
+        Background = AppAppearance.Canvas;
         var root = new DockPanel(); Content = root;
         var header = new StackPanel { Margin = new Thickness(24,18,24,12) };
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
@@ -50,36 +54,42 @@ public sealed class MainWindow : Window
         var titleText = new StackPanel();
         titleText.Children.Add(Text("Universal Server Manager",23,true));
         titleText.Children.Add(Text("Infrastructure monitoring & maintenance · Native WPF · " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
-        title.Children.Add(titleText); header.Children.Add(title);
+        var brand = Row(); brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
+        brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
         var nav = Row(); nav.Margin = new Thickness(0,15,0,8);
         foreach(var name in new[]{"Overview","Servers","Maintenance","Schedules","History","Settings"})
             nav.Children.Add(Button(name,()=>{page=name; Render();}));
         header.Children.Add(nav);
+        var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10);
+        var appearanceLabel=Text("Theme",12,false,Gray); appearanceLabel.Margin=new Thickness(0,0,10,0); appearance.Children.Add(appearanceLabel);
+        foreach(var mode in new[]{"Light","Dark","System"}) { var b=Button(mode,()=>SelectTheme(mode)); themeButtons[mode]=b; appearance.Children.Add(b); }
+        header.Children.Add(appearance); RefreshThemeButtons();
         message.Foreground = Amber; header.Children.Add(message);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(24,0,24,24), Content=body };
         root.Children.Add(scroll);
         timer.Tick += async (_,_) => await RefreshAll();
-        Loaded += async (_,_) => { updateTimer.Start(); await CheckUpdate(false); };
+        Loaded += async (_,_) => { appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
+        appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
-        Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); closing.Cancel(); };
+        Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
         Render();
     }
     static TextBlock Text(string text,double size=14,bool bold=false,Brush? color=null) => new(){Text=text, FontSize=size, FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, Foreground=color??Ink, TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center};
     static StackPanel Row() => new(){Orientation=Orientation.Horizontal};
     static Button Button(string title, Action click)
     {
-        var b = new Button{Content=title}; b.Click += (_,_)=>click(); return b;
+        var b = new Button{Content=title,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)}; b.Click += (_,_)=>click(); return b;
     }
     static Button AsyncButton(string title, Func<Task> click)
     {
-        var b = new Button{Content=title};
+        var b = new Button{Content=title,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)};
         b.Click += async (_,_) => { b.IsEnabled=false; try {await click();} finally {b.IsEnabled=true;} };
         return b;
     }
     static StackPanel Card(StackPanel parent)
     {
         var p = new StackPanel();
-        parent.Children.Add(new Border{Background=Brushes.White,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(20),Margin=new Thickness(0,0,0,12),Child=p});
+        parent.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(20),Margin=new Thickness(0,0,0,12),Child=p});
         return p;
     }
     static void Heading(StackPanel p,string name) {var t=Text(name,18,true);t.Margin=new Thickness(0,0,0,12);p.Children.Add(t);}
@@ -138,8 +148,8 @@ public sealed class MainWindow : Window
         var p=new StackPanel{Margin=new Thickness(0,0,20,0)};
         var row=new DockPanel();var v=Text(value is null?"N/A":value+"%",12);DockPanel.SetDock(v,Dock.Right);row.Children.Add(v);row.Children.Add(Text(label,12,false,Gray));p.Children.Add(row);
         var track=new Grid{Height=6,Margin=new Thickness(0,6,0,0)};
-        track.Children.Add(new Border{Background=Brush("#E8EBF0"),CornerRadius=new CornerRadius(4)});
-        var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Brush("#EAB308"):Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
+        track.Children.Add(new Border{Background=AppAppearance.Track,CornerRadius=new CornerRadius(4)});
+        var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Amber:Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
         track.Children.Add(fill);track.SizeChanged+=(_,_)=>fill.Width=track.ActualWidth*Math.Clamp(value??0,0,100)/100.0;p.Children.Add(track);return p;
     }
     void Servers()
@@ -156,7 +166,7 @@ public sealed class MainWindow : Window
     void Edit(Server? old)
     {
         if(old!=null&&running.Contains(old.Id)){message.Text="Wait for the operation to finish.";return;}
-        var w=new Window{Owner=this,Title=old==null?"Add server":"Edit server",Width=470,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
+        var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=470,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
         var p=new StackPanel{Margin=new Thickness(22)};w.Content=p;
         var name=Field(p,"Server name",old?.Name??"");var host=Field(p,"Host / IP",old?.Host??"");var user=Field(p,"SSH username",old?.User??"");var port=Field(p,"SSH port",(old?.Port??22).ToString());
         p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??"Development");p.Children.Add(env);
@@ -256,11 +266,11 @@ public sealed class MainWindow : Window
         {
             availableUpdate=await NativeUpdater.CheckAsync(closing.Token);
             updateButton.Content=availableUpdate==null?"Check for updates":"Update available · "+availableUpdate.Version.ToString(3);
-            updateButton.Background=availableUpdate==null?Brushes.White:Brush("#DCFCE7");
+            updateButton.Background=availableUpdate==null?AppAppearance.Surface:AppAppearance.Update; updateButton.Foreground=Ink;
             if(interactive)message.Text=availableUpdate==null?"You are using the latest available native version.":"New version "+availableUpdate.Version.ToString(3)+" is available.";
         }
         catch(OperationCanceledException) when(closing.IsCancellationRequested){}
-        catch(Exception e){availableUpdate=null;updateButton.Content="Check for updates";updateButton.Background=Brushes.White;if(interactive)message.Text=e.Message;}
+        catch(Exception e){availableUpdate=null;updateButton.Content="Check for updates";updateButton.Background=AppAppearance.Surface; updateButton.Foreground=Ink;if(interactive)message.Text=e.Message;}
         finally{checkingUpdate=false;updateButton.IsEnabled=true;}
     }
     async Task UpdateClicked()
@@ -277,6 +287,21 @@ public sealed class MainWindow : Window
             if(dialog.RestartRequested){Close();return;}
         }
         finally{installingUpdate=false;if(!closing.IsCancellationRequested){if(monitoring)timer.Start();updateTimer.Start();}}
+    }
+    void SelectTheme(string mode)
+    {
+        Data.Theme=AppAppearance.Normalize(mode); AppAppearance.Apply(Data.Theme);
+        RefreshThemeButtons(); Save();
+    }
+    void RefreshThemeButtons()
+    {
+        foreach(var (mode,b) in themeButtons)
+        {
+            b.Background=mode==Data.Theme?AppAppearance.Selected:AppAppearance.Surface;
+            b.Foreground=Ink; b.BorderBrush=BorderColor;
+            b.FontWeight=mode==Data.Theme?FontWeights.SemiBold:FontWeights.Normal;
+            b.ToolTip=mode==Data.Theme?"Selected theme":"Switch to "+mode;
+        }
     }
     void Save(){try{store.Save();}catch(Exception ex){message.Text="Unable to save settings: "+ex.Message;}}
 }
