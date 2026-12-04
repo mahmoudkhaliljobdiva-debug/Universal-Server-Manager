@@ -247,17 +247,20 @@ public sealed class MainWindow : Window
         var secretsFields=new[]{ssh,keyPass,elevated};
         var clearButton=Button("Clear password fields",()=>{foreach(var field in secretsFields)field.Clear();});
         p.Children.Add(clearButton);
+        Note(p,"Saved passwords are prefilled and masked. Use Show to reveal them. Changing the connection identity clears the passwords and host fingerprint for safety.");
         // Changing the connection identity invalidates the prefilled credentials and pinned host key.
-        bool identityChanged=false;
+        var previousIdentity=(host.Text.Trim(),user.Text.Trim(),port.Text.Trim());
         void IdentityEdited(object sender,TextChangedEventArgs args)
         {
-            if(old==null||identityChanged)return;
-            if(host.Text.Trim()==old.Host&&user.Text.Trim()==old.User&&int.TryParse(port.Text,out var value)&&value==old.Port)return;
-            identityChanged=true;
+            var current=(host.Text.Trim(),user.Text.Trim(),port.Text.Trim());
+            if(current==previousIdentity)return;
+            previousIdentity=current;
             foreach(var field in secretsFields)field.Clear();
             fingerprint.Clear();
         }
         host.TextChanged+=IdentityEdited;user.TextChanged+=IdentityEdited;port.TextChanged+=IdentityEdited;
+        asUser.TextChanged+=(_,_)=>elevated.Clear();
+        key.TextChanged+=(_,_)=>keyPass.Clear();
         w.Deactivated+=(_,_)=>{foreach(var field in secretsFields)field.Hide();};
         w.Closed+=(_,_)=>{foreach(var field in secretsFields)field.Clear();};
         var footer=Row();p.Children.Add(footer);
