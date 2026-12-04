@@ -120,7 +120,7 @@ public sealed class LinuxAdapter : IServerAdapter
         string invocation=s.Elevation=="Su"
             ? "LC_ALL=C su - "+s.ElevationUser+" -c "+Quote(command)
             : "LC_ALL=C sudo -S -k -p "+Quote(prompt)+" -u "+s.ElevationUser+" -- sh -c "+Quote(command);
-        shell.WriteLine(invocation+"; usm_rc=$?; printf '\\n%s:%s\\n' "+Quote(done[..8])+Quote(done[8..])+" \"$usm_rc\"");
+        shell.WriteLine("printf '\\n'; "+invocation+"; usm_rc=$?; printf '\\n%s:%s\\n' "+Quote(done[..8])+Quote(done[8..])+" \"$usm_rc\"");
         string promptPattern=s.Elevation=="Su"?@"(?im)(?:^|\n)Password:[ \t]*":Regex.Escape(prompt);
         string donePattern=@"(?m)^"+Regex.Escape(done)+@":([0-9]+)\r?$";
         var combined=new Regex("(?:"+promptPattern+")|(?:"+donePattern+")");
