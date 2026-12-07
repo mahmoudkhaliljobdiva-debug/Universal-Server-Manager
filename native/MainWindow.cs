@@ -47,7 +47,7 @@ public sealed class MainWindow : Window
         FontFamily = new FontFamily("Segoe UI"); FontSize = 14; Foreground = Ink;
         Background = AppAppearance.Canvas;
         var root = new DockPanel(); GlassChrome.Attach(this,root,true);
-        var header = new StackPanel { Margin = new Thickness(28,10,28,14),MaxWidth=1900,HorizontalAlignment=HorizontalAlignment.Stretch };
+        var header = new StackPanel { Margin = new Thickness(28,10,28,14),HorizontalAlignment=HorizontalAlignment.Stretch };
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
         var title = new DockPanel();
         updateButton.Click += async (_,_) => await UpdateClicked();
@@ -70,7 +70,7 @@ public sealed class MainWindow : Window
         header.Children.Add(appearance); RefreshThemeButtons();
         message.Foreground = Amber; message.TextAlignment=TextAlignment.Center;message.Margin=new Thickness(0,2,0,0);header.Children.Add(message);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(28,0,28,24), Content=body, HorizontalContentAlignment=HorizontalAlignment.Stretch };
-        body.MaxWidth=1900;body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(scroll);
+        body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(scroll);
         timer.Tick += async (_,_) => await RefreshAll(true);
         Loaded += async (_,_) => { appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
