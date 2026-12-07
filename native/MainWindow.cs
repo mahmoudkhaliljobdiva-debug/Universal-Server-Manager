@@ -29,6 +29,7 @@ public sealed class MainWindow : Window
     bool editingServer;
     readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     readonly Dictionary<string,Button> themeButtons = new();
+    readonly Dictionary<string,Button> navButtons = new();
     string page = "Overview", search = "", filter = "All", lastOutput = "";
     string? target;
     string action = "health";
@@ -41,32 +42,35 @@ public sealed class MainWindow : Window
         this.store = store;
         Data.Theme = AppAppearance.Normalize(Data.Theme); AppAppearance.Apply(Data.Theme);
         Icon = AppAppearance.Logo;
-        Title = "Universal Server Manager · Native Windows";
-        Width = 1100; Height = 780; MinWidth = 730; MinHeight = 560;
+        Title = "Universal Server Manager";
+        Width = Math.Min(1240,SystemParameters.WorkArea.Width-60); Height = Math.Min(860,SystemParameters.WorkArea.Height-60); MinWidth = Math.Min(730,Width); MinHeight = Math.Min(560,Height);
         FontFamily = new FontFamily("Segoe UI"); FontSize = 14; Foreground = Ink;
         Background = AppAppearance.Canvas;
-        var root = new DockPanel(); Content = root;
-        var header = new StackPanel { Margin = new Thickness(24,18,24,12) };
+        var root = new DockPanel(); GlassChrome.Attach(this,root,true);
+        var header = new StackPanel { Margin = new Thickness(28,10,28,14),MaxWidth=1900,HorizontalAlignment=HorizontalAlignment.Stretch };
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
         var title = new DockPanel();
         updateButton.Click += async (_,_) => await UpdateClicked();
         DockPanel.SetDock(updateButton,Dock.Right); title.Children.Add(updateButton);
-        var titleText = new StackPanel();
-        titleText.Children.Add(Text("Universal Server Manager",23,true));
-        titleText.Children.Add(Text("Infrastructure monitoring & maintenance · Native WPF · " + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
+        var titleText = new StackPanel { VerticalAlignment=VerticalAlignment.Center };
+        titleText.Children.Add(Text("Universal Server Manager",26,true));
+        titleText.Children.Add(Text("Infrastructure monitoring & maintenance · v" + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
         var brand = Row(); brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
         brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
-        var nav = Row(); nav.Margin = new Thickness(0,15,0,8);
+        var nav = new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center};
         foreach(var name in new[]{"Overview","Maintenance","Disk Cleanup","Schedules","History","Settings"})
-            nav.Children.Add(Button(name,()=>{page=name; Render();}));
-        header.Children.Add(nav);
-        var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10);
+        {
+            var b=Button(name,()=>{page=name;Render();});
+            b.Margin=new Thickness(3);navButtons[name]=b;nav.Children.Add(b);
+        }
+        header.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(5),Child=nav,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,18,0,12)});
+        var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10); appearance.HorizontalAlignment=HorizontalAlignment.Center;
         var appearanceLabel=Text("Theme",12,false,Gray); appearanceLabel.Margin=new Thickness(0,0,10,0); appearance.Children.Add(appearanceLabel);
         foreach(var mode in new[]{"Light","Dark","System"}) { var b=Button(mode,()=>SelectTheme(mode)); themeButtons[mode]=b; appearance.Children.Add(b); }
         header.Children.Add(appearance); RefreshThemeButtons();
-        message.Foreground = Amber; header.Children.Add(message);
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(24,0,24,24), Content=body };
-        root.Children.Add(scroll);
+        message.Foreground = Amber; message.TextAlignment=TextAlignment.Center;message.Margin=new Thickness(0,2,0,0);header.Children.Add(message);
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(28,0,28,24), Content=body, HorizontalContentAlignment=HorizontalAlignment.Stretch };
+        body.MaxWidth=1900;body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(scroll);
         timer.Tick += async (_,_) => await RefreshAll(true);
         Loaded += async (_,_) => { appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
@@ -78,7 +82,7 @@ public sealed class MainWindow : Window
     static StackPanel Row() => new(){Orientation=Orientation.Horizontal};
     static Button Button(string title, Action click)
     {
-        var b = new Button{Content=title,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)}; b.Click += (_,_)=>click(); return b;
+        var b = new Button{Content=title,Padding=new Thickness(14,8,14,8),Margin=new Thickness(0,0,8,4)}; b.Click += (_,_)=>click(); return b;
     }
     static Button AsyncButton(string title, Func<Task> click)
     {
@@ -89,10 +93,10 @@ public sealed class MainWindow : Window
     static StackPanel Card(StackPanel parent)
     {
         var p = new StackPanel();
-        parent.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(20),Margin=new Thickness(0,0,0,12),Child=p});
+        parent.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(22),Padding=new Thickness(24),Margin=new Thickness(0,0,0,16),Child=p});
         return p;
     }
-    static void Heading(StackPanel p,string name) {var t=Text(name,18,true);t.Margin=new Thickness(0,0,0,12);p.Children.Add(t);}
+    static void Heading(StackPanel p,string name) {var t=Text(name,21,true);t.Margin=new Thickness(0,0,0,12);p.Children.Add(t);}
     static void Note(StackPanel p,string note) {var t=Text(note,12,false,Gray); t.Margin=new Thickness(0,10,0,4);p.Children.Add(t);}
     static void Line(StackPanel p) => p.Children.Add(new Border{Height=1,Background=BorderColor,Margin=new Thickness(0,14,0,12)});
     static Grid Columns(int n) { var g=new Grid();for(int i=0;i<n;i++)g.ColumnDefinitions.Add(new ColumnDefinition());return g;}
@@ -102,7 +106,7 @@ public sealed class MainWindow : Window
         var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,MinWidth=130,Padding=new Thickness(7),Margin=new Thickness(0,4,8,8)};return c;
     }
     static TextBox Field(StackPanel p,string label,string value)
-    {p.Children.Add(Text(label,12,false,Gray));var t=new TextBox{Text=value};p.Children.Add(t);return t;}
+    {p.Children.Add(Text(label,12,false,Gray));var t=new TextBox{Text=value,Margin=new Thickness(0,4,0,12)};p.Children.Add(t);return t;}
     (string Label,Brush Color) Status(Server s)
     {
         if(s.Status!="Connected")return(s.Status,Amber);
@@ -113,6 +117,11 @@ public sealed class MainWindow : Window
     void Render()
     {
         body.Children.Clear();
+        foreach(var (key,b) in navButtons)
+        {
+            b.Background=key==page?AppAppearance.Selected:AppAppearance.Field;
+            b.FontWeight=key==page?FontWeights.SemiBold:FontWeights.Normal;
+        }
         switch(page) {case "Maintenance":Maintenance();break;case "Disk Cleanup":DiskCleanup();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
     }
     void Overview()
@@ -127,7 +136,7 @@ public sealed class MainWindow : Window
         var list=Data.Servers;
         var kpis=Columns(3);int healthy=list.Count(s=>Status(s).Label=="Healthy");
         foreach(var (label,value,color,col) in new[]{("Total servers",list.Count,Ink,0),("Healthy",healthy,Green,1),("Needs attention",list.Count-healthy,Red,2)})
-        {var k=new StackPanel{Margin=new Thickness(0,16,16,4)};k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),30,true,color));Put(kpis,k,col);}
+        {var k=new StackPanel();k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),34,true,color));Put(kpis,new Border{Background=AppAppearance.Field,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(18),Margin=new Thickness(0,18,col==2?0:12,8),Child=k},col);}
         p.Children.Add(kpis);
         var row=Row();
         var q=new TextBox{Text=search,Width=240,Margin=new Thickness(0,8,8,8),ToolTip="Search by server name, IP or username"};
@@ -150,12 +159,13 @@ public sealed class MainWindow : Window
                 var identity=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
                 var name=Text("▤  "+s.Name,15,true);
                 var edit=Button("",()=>Edit(s));
+                name.Foreground=AppAppearance.Accent;
                 edit.Content=name;
                 edit.HorizontalAlignment=HorizontalAlignment.Left;
                 edit.HorizontalContentAlignment=HorizontalAlignment.Left;
                 edit.Background=System.Windows.Media.Brushes.Transparent;
                 edit.BorderThickness=new Thickness(0);
-                edit.Padding=new Thickness(0);
+                edit.Padding=new Thickness(0); edit.MinHeight=24;
                 edit.Margin=new Thickness(0);
                 edit.Cursor=System.Windows.Input.Cursors.Hand;
                 edit.ToolTip="Click to edit "+s.Name;
@@ -186,19 +196,19 @@ public sealed class MainWindow : Window
     {
         var p=new StackPanel{Margin=new Thickness(0,0,20,0)};
         var row=new DockPanel{HorizontalAlignment=HorizontalAlignment.Stretch};var v=Text(value is null?"N/A":value+"%",12);v.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(v,Dock.Right);row.Children.Add(v);row.Children.Add(Text(label,12,false,Gray));p.Children.Add(row);
-        var track=new Grid{Height=6,Margin=new Thickness(0,6,0,0)};
-        track.Children.Add(new Border{Background=AppAppearance.Track,CornerRadius=new CornerRadius(4)});
+        var track=new Grid{Height=9,Margin=new Thickness(0,8,0,0)};
+        track.Children.Add(new Border{Background=AppAppearance.Track,CornerRadius=new CornerRadius(5)});
         var fill=new Border{Background=value>=Data.Critical?Red:value>=Data.Warning?Amber:Green,CornerRadius=new CornerRadius(4),HorizontalAlignment=HorizontalAlignment.Left};
         track.Children.Add(fill);track.SizeChanged+=(_,_)=>fill.Width=track.ActualWidth*Math.Clamp(value??0,0,100)/100.0;p.Children.Add(track);return p;
     }
     bool RemoveServer(Server s,Window owner)
     {
-        if(bulkRunning||running.Contains(s.Id)||installingUpdate){MessageBox.Show(owner,"Wait for the operation to finish.");return false;}
-        if(MessageBox.Show(owner,"Remove "+s.Name+" from your local inventory? Its saved credentials will be removed. No remote files will be changed.","Confirm removal",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return false;
+        if(bulkRunning||running.Contains(s.Id)||installingUpdate){GlassDialog.Show(owner,"Wait for the operation to finish.");return false;}
+        if(GlassDialog.Show(owner,"Remove "+s.Name+" from your local inventory? Its saved credentials will be removed. No remote files will be changed.","Confirm removal",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return false;
         int index=Data.Servers.IndexOf(s);if(index<0)return false;
         Data.Servers.RemoveAt(index);
         try{store.Save();}
-        catch{Data.Servers.Insert(index,s);MessageBox.Show(owner,"Could not save the server inventory.");return false;}
+        catch{Data.Servers.Insert(index,s);GlassDialog.Show(owner,"Could not save the server inventory.");return false;}
         try{CredentialVault.Delete(s);}catch{message.Text="Server removed. Could not delete its encrypted credential file.";}
         bulkSelected.Remove(s.Id);
         if(target==s.Id)target=null;
@@ -221,7 +231,7 @@ public sealed class MainWindow : Window
             if(existing!=null){message.Text="This server already exists. Existing credentials and settings are preserved.";Edit(existing);return;}
             Edit(null,preset);
         }
-        catch(Exception ex){MessageBox.Show(this,"Could not import server preset: "+ex.Message,"Import failed");}
+        catch(Exception ex){GlassDialog.Show(this,"Could not import server preset: "+ex.Message,"Import failed");}
     }
     void GitLabRunnerPreset()
     {
@@ -235,9 +245,9 @@ public sealed class MainWindow : Window
         if(old!=null&&(bulkRunning||running.Contains(old.Id))){message.Text="Wait for the operation to finish.";return;}
         ServerSecrets saved;
         try{saved=old==null?new():CredentialVault.Get(old);}
-        catch{MessageBox.Show(this,"Cannot read saved credentials. Check the Windows account and local credential vault.","Credentials");return;}
-        var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=570,Height=780,MaxHeight=SystemParameters.WorkArea.Height-30,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        var p=new StackPanel{Margin=new Thickness(22)};w.Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        catch{GlassDialog.Show(this,"Cannot read saved credentials. Check the Windows account and local credential vault.","Credentials");return;}
+        var w=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title=old==null?"Add server":"Edit server",Width=Math.Min(600,SystemParameters.WorkArea.Width-36),Height=Math.Min(800,SystemParameters.WorkArea.Height-36),MaxHeight=SystemParameters.WorkArea.Height-36,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var p=new StackPanel{Margin=new Thickness(26,12,26,26)};GlassChrome.Attach(w,new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         Heading(p,"Connection");
         var name=Field(p,"Server name",old?.Name??preset?.Name??"");var host=Field(p,"Host / IP",old?.Host??preset?.Host??"");var user=Field(p,"SSH username",old?.User??preset?.User??"");var port=Field(p,"SSH port",(old?.Port??preset?.Port??22).ToString());
         p.Children.Add(Text("Environment",12,false,Gray));var env=Combo(Environments,old?.Env??preset?.Env??"Development");p.Children.Add(env);
@@ -281,11 +291,11 @@ public sealed class MainWindow : Window
         key.TextChanged+=(_,_)=>keyPass.Clear();
         w.Deactivated+=(_,_)=>{foreach(var field in secretsFields)field.Hide();};
         w.Closed+=(_,_)=>{foreach(var field in secretsFields)field.Clear();};
-        var footer=Row();p.Children.Add(footer);
+        var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,18,0,0)};p.Children.Add(footer);
         footer.Children.Add(Button("Save",()=>{
             try
             {
-                if(!int.TryParse(port.Text,out var number)){MessageBox.Show(w,"Invalid port.");return;}
+                if(!int.TryParse(port.Text,out var number)){GlassDialog.Show(w,"Invalid port.");return;}
                 bool same=old!=null&&old.Host==host.Text.Trim()&&old.User==user.Text.Trim()&&old.Port==number;
                 var method=(string?)auth.SelectedItem??"OpenSSH";
                 var mode=(string?)elevation.SelectedItem??"None";
@@ -294,12 +304,12 @@ public sealed class MainWindow : Window
                     Authentication=method,KeyPath=key.Text.Trim(),HostFingerprint=fingerprint.Text.Trim(),Elevation=mode,ElevationUser=asUser.Text.Trim(),ElevateMonitoring=monitoring.IsChecked==true};
                 if(same){s.Id=old!.Id;s.LastAutoCleanupAttempt=old.LastAutoCleanupAttempt;} // Editing requires reauthorizing automatic cleanup.
 
-                if(!LinuxAdapter.Valid(s)){MessageBox.Show(w,"Enter valid server details and, if provided, a SHA256 fingerprint.");return;}
+                if(!LinuxAdapter.Valid(s)){GlassDialog.Show(w,"Enter valid server details and, if provided, a SHA256 fingerprint.");return;}
                 var secrets=new ServerSecrets(method=="Password"?ssh.Password:"",method=="Private key file"?keyPass.Password:"",mode=="None"?"":elevated.Password);
-                if(method=="Password"&&secrets.SshPassword.Length==0){MessageBox.Show(w,"Enter an SSH password, or select OpenSSH/key file.");return;}
-                if(method=="Private key file"&&!System.IO.File.Exists(s.KeyPath)){MessageBox.Show(w,"Select an existing private key file.");return;}
-                if(mode=="Su"&&secrets.ElevationPassword.Length==0){MessageBox.Show(w,"Enter the target user's su password.");return;}
-                if(method=="OpenSSH"&&(mode=="Su"||mode=="Sudo"&&secrets.ElevationPassword.Length>0)){MessageBox.Show(w,"Password-based elevation requires password or explicit private-key-file authentication. OpenSSH mode supports authorized passwordless sudo.");return;}
+                if(method=="Password"&&secrets.SshPassword.Length==0){GlassDialog.Show(w,"Enter an SSH password, or select OpenSSH/key file.");return;}
+                if(method=="Private key file"&&!System.IO.File.Exists(s.KeyPath)){GlassDialog.Show(w,"Select an existing private key file.");return;}
+                if(mode=="Su"&&secrets.ElevationPassword.Length==0){GlassDialog.Show(w,"Enter the target user's su password.");return;}
+                if(method=="OpenSSH"&&(mode=="Su"||mode=="Sudo"&&secrets.ElevationPassword.Length>0)){GlassDialog.Show(w,"Password-based elevation requires password or explicit private-key-file authentication. OpenSSH mode supports authorized passwordless sudo.");return;}
                 CredentialVault.Save(s,secrets);
                 int index=old==null?-1:Data.Servers.IndexOf(old);
                 if(index>=0)Data.Servers[index]=s;else Data.Servers.Add(s);
@@ -308,7 +318,7 @@ public sealed class MainWindow : Window
                 if(old!=null&&!same)CredentialVault.Delete(old);
                 ssh.Clear();keyPass.Clear();elevated.Clear();w.Close();Render();
             }
-            catch(Exception){MessageBox.Show(w,"Unable to save server settings or protected credentials. Check your local Windows profile.","Save failed");}
+            catch(Exception){GlassDialog.Show(w,"Unable to save server settings or protected credentials. Check your local Windows profile.","Save failed");}
         }));
         if(old!=null)footer.Children.Add(Button("Remove server",()=>{if(RemoveServer(old,w)){w.Close();Render();}}));
         footer.Children.Add(Button("Cancel",()=>w.Close()));
@@ -365,7 +375,7 @@ public sealed class MainWindow : Window
         if(!s.AutoCleanup)
         {
             if(string.Equals(s.Env,"Production",StringComparison.OrdinalIgnoreCase)){message.Text="Automatic cleanup is not allowed on Production.";return;}
-            if(MessageBox.Show(this,"Authorize automatic removal of unused Docker build cache older than 24 hours on "+s.Name+" ("+s.Host+") whenever disk and Docker filesystem usage reach 80%? At most one attempt per 24 hours while monitoring is active. This may slow builds. No other data will be deleted.","Authorize automatic cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+            if(GlassDialog.Show(this,"Authorize automatic removal of unused Docker build cache older than 24 hours on "+s.Name+" ("+s.Host+") whenever disk and Docker filesystem usage reach 80%? At most one attempt per 24 hours while monitoring is active. This may slow builds. No other data will be deleted.","Authorize automatic cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         }
         bool old=s.AutoCleanup;s.AutoCleanup=!old;
         try{store.Save();message.Text=s.Name+" · Automatic cleanup "+(s.AutoCleanup?"enabled":"disabled");}
@@ -378,7 +388,7 @@ public sealed class MainWindow : Window
         var selected=Data.Servers.Where(s=>bulkSelected.Contains(s.Id)).ToArray();
         if(selected.Length==0){message.Text="Select at least one server.";return;}
         string a=bulkAction;
-        if(a=="prune"&&MessageBox.Show(this,"Remove unused Docker build cache on these "+selected.Length+" authorized servers?\n\n"+string.Join("\n",selected.Select(s=>s.Name+" · "+s.Host))+"\n\nFuture builds may take longer.","Confirm bulk cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        if(a=="prune"&&GlassDialog.Show(this,"Remove unused Docker build cache on these "+selected.Length+" authorized servers?\n\n"+string.Join("\n",selected.Select(s=>s.Name+" · "+s.Host))+"\n\nFuture builds may take longer.","Confirm bulk cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         bulkRunning=true;bulkDone=0;bulkTotal=selected.Length;bulkSummary="Running";Render();
         int ok=0,failed=0,skipped=0;
         try
@@ -424,7 +434,7 @@ public sealed class MainWindow : Window
     {
         if(closing.IsCancellationRequested||installingUpdate||!Data.Servers.Contains(s)||running.Contains(s.Id)||(bulkRunning&&!approved))return "Skipped";
         if(a=="autoprune"&&(!approved||!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)))return "Skipped";
-        if(a=="prune"&&!approved&&MessageBox.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return "Skipped";
+        if(a=="prune"&&!approved&&GlassDialog.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return "Skipped";
         running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
         try
         {
@@ -506,12 +516,12 @@ public sealed class MainWindow : Window
     void ConfigureUpdateAccess()
     {
         var dialog=new Window{Owner=this,Icon=AppAppearance.Logo,Background=AppAppearance.Canvas,Foreground=Ink,Title="Update access",Width=500,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        var p=new StackPanel{Margin=new Thickness(22)};dialog.Content=p;
+        var p=new StackPanel{Margin=new Thickness(26,12,26,26)};GlassChrome.Attach(dialog,p);
         Heading(p,"Private update access");
         Note(p,"Enter a fine-grained, read-only access token for this application's repository (Contents: Read). Ask the repository administrator for your own authorized token. It is encrypted for this Windows user and never included in the executable or logs. Existing GitHub CLI login is also supported. Downloads never open a browser.");
         var token=new PasswordBox{Padding=new Thickness(7),MaxLength=512,Margin=new Thickness(0,8,0,12)};p.Children.Add(token);
-        p.Children.Add(Button("Save access",()=>{try{if(string.IsNullOrWhiteSpace(token.Password)){MessageBox.Show(dialog,"Enter your authorized token.");return;}CredentialVault.SaveUpdateToken(token.Password.Trim());token.Clear();dialog.Close();message.Text="Update access saved. Click Check for updates.";}catch{MessageBox.Show(dialog,"Could not save protected update access.");}}));
-        p.Children.Add(Button("Clear saved access",()=>{try{CredentialVault.SaveUpdateToken("");dialog.Close();message.Text="Saved update token cleared.";}catch{MessageBox.Show(dialog,"Could not clear protected update access.");}}));
+        p.Children.Add(Button("Save access",()=>{try{if(string.IsNullOrWhiteSpace(token.Password)){GlassDialog.Show(dialog,"Enter your authorized token.");return;}CredentialVault.SaveUpdateToken(token.Password.Trim());token.Clear();dialog.Close();message.Text="Update access saved. Click Check for updates.";}catch{GlassDialog.Show(dialog,"Could not save protected update access.");}}));
+        p.Children.Add(Button("Clear saved access",()=>{try{CredentialVault.SaveUpdateToken("");dialog.Close();message.Text="Saved update token cleared.";}catch{GlassDialog.Show(dialog,"Could not clear protected update access.");}}));
         dialog.ShowDialog();
     }
     async Task CheckUpdate(bool interactive)
