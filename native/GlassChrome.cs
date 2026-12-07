@@ -33,14 +33,15 @@ public static class GlassChrome
         var shell=new Border{Background=AppAppearance.Backdrop,BorderBrush=AppAppearance.Border,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(24)};
         var layout=new DockPanel();shell.Child=layout;
         var titleBar=new Grid{Height=46,Background=System.Windows.Media.Brushes.Transparent,Margin=new Thickness(12,5,12,0)};
-        titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        double sideWidth=main?114:40;
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(sideWidth)});
         titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-        var mark=new Image{Source=AppAppearance.Logo,Width=20,Height=20,Margin=new Thickness(9,0,12,0),VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+        titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(sideWidth)});
+        var mark=new Image{Source=AppAppearance.Logo,Width=20,Height=20,Margin=new Thickness(9,0,12,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
         titleBar.Children.Add(mark);
         var title=new TextBlock{Text=window.Title,FontSize=12,FontWeight=FontWeights.SemiBold,Foreground=AppAppearance.Muted,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,IsHitTestVisible=false};
         Grid.SetColumn(title,1);titleBar.Children.Add(title);
-        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
         Button Control(string symbol,string label,Action click)
         {
             var b=new Button{Content=symbol,Width=34,Height=32,MinHeight=28,Padding=new Thickness(0),Margin=new Thickness(3,0,0,0),Background=AppAppearance.Field,FontSize=14,ToolTip=label};
