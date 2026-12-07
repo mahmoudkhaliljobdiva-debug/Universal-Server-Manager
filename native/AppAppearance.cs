@@ -12,6 +12,19 @@ public static class AppAppearance
         Ink=Make("#253447"), Muted=Make("#64748B"), Border=Make("#E1E5EB"), Track=Make("#E8EBF0"),
         Success=Make("#15803D"), Warning=Make("#A16207"), Danger=Make("#DC2626"),
         Selected=Make("#DBEAFE"), Update=Make("#DCFCE7");
+    public static readonly SolidColorBrush Solid=Make("#F8FAFF"), Field=Make("#BFFFFFFF"), Hover=Make("#2589B6FF"), Accent=Make("#2563EB"), AccentInk=Make("#FFFFFF");
+    public static readonly GradientStop BackStart=new(Color.FromRgb(232,240,255),0), BackMiddle=new(Color.FromRgb(247,248,250),0.55), BackEnd=new(Color.FromRgb(233,246,248),1);
+    public static readonly LinearGradientBrush Backdrop=new(new GradientStopCollection{BackStart,BackMiddle,BackEnd},new Point(0,0),new Point(1,1));
+    static ResourceDictionary? styles;
+    static void InstallStyles()
+    {
+        var resources=Application.Current.Resources;
+        foreach(var (key,brush) in new (string,Brush)[]{
+            ("GlassInk",Ink),("GlassMuted",Muted),("GlassBorder",Border),("GlassField",Field),("GlassHover",Hover),
+            ("GlassAccent",Accent),("GlassTrack",Track),("GlassSelected",Selected),("GlassSolid",Solid)})
+            resources[key]=brush;
+        if(styles==null){styles=new ResourceDictionary{Source=new Uri("GlassControls.xaml",UriKind.Relative)};resources.MergedDictionaries.Add(styles);}
+    }
     public static ImageSource Logo { get; } = ReadLogo();
     static SolidColorBrush Make(string hex)=>new((Color)ColorConverter.ConvertFromString(hex));
     static void Set(SolidColorBrush brush,string hex)=>brush.Color=(Color)ColorConverter.ConvertFromString(hex);
@@ -44,16 +57,25 @@ public static class AppAppearance
         Application.Current.ThemeMode=dark?ThemeMode.Dark:ThemeMode.Light;
 #pragma warning restore WPF0001
         Set(Canvas,dark?"#111827":"#F7F8FA");
-        Set(Surface,dark?"#1F2937":"#FFFFFF");
+        Set(Surface,dark?"#C929354B":"#CCFFFFFF");
         Set(Ink,dark?"#E5E7EB":"#253447");
         Set(Muted,dark?"#A9B7C8":"#64748B");
-        Set(Border,dark?"#3A4657":"#E1E5EB");
-        Set(Track,dark?"#354255":"#E8EBF0");
+        Set(Border,dark?"#53657790":"#B5FFFFFF");
+        Set(Track,dark?"#45536C":"#DDE5F1");
         Set(Success,dark?"#4ADE80":"#15803D");
         Set(Warning,dark?"#FBBF24":"#A16207");
         Set(Danger,dark?"#F87171":"#DC2626");
         Set(Selected,dark?"#254669":"#DBEAFE");
         Set(Update,dark?"#184D37":"#DCFCE7");
+        Set(Solid,dark?"#243047":"#F8FAFF");
+        Set(Field,dark?"#A6324058":"#BFFFFFFF");
+        Set(Hover,dark?"#407AA2E8":"#2589B6FF");
+        Set(Accent,dark?"#86B6FF":"#2563EB");
+        Set(AccentInk,dark?"#101827":"#FFFFFF");
+        BackStart.Color=(Color)ColorConverter.ConvertFromString(dark?"#101B31":"#E8F0FF");
+        BackMiddle.Color=(Color)ColorConverter.ConvertFromString(dark?"#212D43":"#F7F8FA");
+        BackEnd.Color=(Color)ColorConverter.ConvertFromString(dark?"#172C39":"#E9F6F8");
+        InstallStyles();
         return true;
     }
 }
