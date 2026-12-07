@@ -37,7 +37,7 @@ public sealed class MainWindow : Window
     static readonly Dictionary<string,string> Actions = new() { ["health"]="Complete health check", ["disk"]="Disk · df -h", ["inodes"]="Inodes · df -i", ["ram"]="RAM · free -h", ["docker"]="Docker disk usage", ["logs"]="Inspect large logs", ["journal"]="Journal disk usage", ["prune"]="Docker build cache cleanup", ["scan"]="Scan disk / largest root directories", ["oldlogs"]="Inspect logs older than 30 days", ["dockerfs"]="Docker filesystem usage" };
     static readonly Brush Gray = AppAppearance.Muted, Green = AppAppearance.Success, Amber = AppAppearance.Warning, Red = AppAppearance.Danger, Ink = AppAppearance.Ink, BorderColor = AppAppearance.Border;
     static Brush Brush(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-    public MainWindow(StateStore store)
+    public MainWindow(StateStore store,bool smokeMode=false)
     {
         this.store = store;
         Data.Theme = AppAppearance.Normalize(Data.Theme); AppAppearance.Apply(Data.Theme);
@@ -72,7 +72,7 @@ public sealed class MainWindow : Window
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(28,0,28,24), Content=body, HorizontalContentAlignment=HorizontalAlignment.Stretch };
         body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(scroll);
         timer.Tick += async (_,_) => await RefreshAll(true);
-        Loaded += async (_,_) => { appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
+        Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
         Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
@@ -123,6 +123,14 @@ public sealed class MainWindow : Window
             b.FontWeight=key==page?FontWeights.SemiBold:FontWeights.Normal;
         }
         switch(page) {case "Maintenance":Maintenance();break;case "Disk Cleanup":DiskCleanup();break;case "Schedules":Schedules();break;case "History":History();break;case "Settings":Settings();break;default:Overview();break;}
+    }
+    internal void SmokeTestPages()
+    {
+        foreach(var name in navButtons.Keys)
+        {
+            page=name;Render();UpdateLayout();
+        }
+        page="Overview";Render();UpdateLayout();
     }
     void Overview()
     {
