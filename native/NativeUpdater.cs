@@ -165,7 +165,7 @@ public static class NativeUpdater
             }
             return 0;
         }
-        catch(Exception e){MessageBox.Show("Update could not be completed. Your previous EXE is retained if replacement occurred.\n"+e.Message,"Update failed",MessageBoxButton.OK,MessageBoxImage.Error);return 1;}
+        catch(Exception e){GlassDialog.Show("Update could not be completed. Your previous EXE is retained if replacement occurred.\n"+e.Message,"Update failed",MessageBoxButton.OK,MessageBoxImage.Error);return 1;}
     }
 }
 public sealed class UpdateDialog : Window
@@ -180,10 +180,15 @@ public sealed class UpdateDialog : Window
     public bool RestartRequested {get;private set;}
     public UpdateDialog(Window owner,NativeRelease release)
     {
-        this.release=release;Owner=owner;Icon=AppAppearance.Logo;Background=AppAppearance.Canvas;Foreground=AppAppearance.Ink;Title="Application update";Width=460;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-        var p=new StackPanel{Margin=new Thickness(24)};Content=p;
-        p.Children.Add(new TextBlock{Text="Universal Server Manager "+release.Tag,FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
-        p.Children.Add(new TextBlock{Text="Your settings and servers will be preserved. Downloading the new Windows executable.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        this.release=release;Owner=owner;Icon=AppAppearance.Logo;Background=AppAppearance.Canvas;Foreground=AppAppearance.Ink;Title="Application update";Width=Math.Min(540,SystemParameters.WorkArea.Width-36);SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        var p=new StackPanel{Margin=new Thickness(0)};
+        var glass=new Border{Background=AppAppearance.Surface,BorderBrush=AppAppearance.Border,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(22),Padding=new Thickness(24),Child=p,Margin=new Thickness(20,10,20,20)};
+        GlassChrome.Attach(this,glass);
+        p.Children.Add(new TextBlock{Text="Update to "+release.Version.ToString(3),TextAlignment=TextAlignment.Center,FontSize=23,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        p.Children.Add(new TextBlock{Text="Your settings and servers will be preserved. Downloading the new Windows executable.",TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        status.TextAlignment=TextAlignment.Center;
+        button.HorizontalAlignment=HorizontalAlignment.Stretch;
+        bar.Height=12;
         p.Children.Add(bar);p.Children.Add(status);p.Children.Add(button);
         button.Click+=(_,_)=>{if(failed){Close();return;}if(!ready){cancel.Cancel();button.IsEnabled=false;status.Text="Cancelling…";}else{try{NativeUpdater.StartReplacement(file!,hash!);applying=true;RestartRequested=true;DialogResult=true;}catch(Exception e){status.Text=e.Message;}}};
         Closing+=(_,e)=>{if(!finished){cancel.Cancel();e.Cancel=true;}else if(!applying&&file!=null){try{File.Delete(file);}catch{}}};
