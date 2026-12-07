@@ -41,6 +41,18 @@ public partial class App : Application
                 test.LastAutoCleanupAttempt=now.AddHours(-25);if(!CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown expiry failure");
                 test.Status="Failed";if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Invalid health must not qualify");
                 SecretField.SmokeTest();
+                if(window.WindowStyle!=WindowStyle.None||window.WindowStartupLocation!=WindowStartupLocation.CenterScreen)throw new InvalidOperationException("Glass window configuration missing");
+                if(!Resources.Contains("GlassAccent"))throw new InvalidOperationException("Glass palette missing");
+                var probe=new System.Windows.Controls.Button{Content="Smoke"};
+                var box=new System.Windows.Controls.TextBox{Text="Smoke"};
+                var password=new System.Windows.Controls.PasswordBox();
+                var combo=new System.Windows.Controls.ComboBox{ItemsSource=new[]{"A","B"},SelectedIndex=0};
+                var progress=new System.Windows.Controls.ProgressBar{Value=50};
+                foreach(var c in new System.Windows.Controls.Control[]{probe,box,password,combo,progress})
+                {
+                    c.Style=(Style)FindResource(c.GetType());c.ApplyTemplate();
+                    if(c.Template==null)throw new InvalidOperationException("Glass control template missing: "+c.GetType().Name);
+                }
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
@@ -49,9 +61,9 @@ public partial class App : Application
         try {
             instance=new System.Threading.Mutex(false,@"Local\UniversalServerManager-"+System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value);
             try{ownsInstance=instance.WaitOne(0);}catch(System.Threading.AbandonedMutexException){ownsInstance=true;}
-            if(!ownsInstance){MessageBox.Show("Universal Server Manager is already running.","Already open");Shutdown(0);return;}
+            if(!ownsInstance){GlassDialog.Show("Universal Server Manager is already running.","Already open");Shutdown(0);return;}
             MainWindow = new MainWindow(new StateStore()); MainWindow.Show();
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Startup failed"); Shutdown(1); }
+        catch (Exception ex) { GlassDialog.Show(ex.Message, "Startup failed"); Shutdown(1); }
     }
 }
