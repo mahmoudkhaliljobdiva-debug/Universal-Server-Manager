@@ -23,7 +23,7 @@ public static class AppAppearance
             ("GlassInk",Ink),("GlassMuted",Muted),("GlassBorder",Border),("GlassField",Field),("GlassHover",Hover),
             ("GlassAccent",Accent),("GlassTrack",Track),("GlassSelected",Selected),("GlassSolid",Solid)})
             resources[key]=brush;
-        if(styles==null){styles=new ResourceDictionary{Source=new Uri("GlassControls.xaml",UriKind.Relative)};resources.MergedDictionaries.Add(styles);}
+        if(styles==null){styles=new ResourceDictionary{Source=new Uri("pack://application:,,,/ServerManager;component/GlassControls.xaml",UriKind.Absolute)};resources.MergedDictionaries.Add(styles);}
     }
     public static ImageSource Logo { get; } = ReadLogo();
     static SolidColorBrush Make(string hex)=>new((Color)ColorConverter.ConvertFromString(hex));
