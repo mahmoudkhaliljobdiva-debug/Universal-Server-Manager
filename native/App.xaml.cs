@@ -17,12 +17,27 @@ public partial class App : Application
         {
             try
             {
-                var window = new MainWindow(new StateStore(memoryOnly: true));
+                var testStore=new StateStore(memoryOnly:true);
+                testStore.Data.Servers.Add(new Server{Name="Smoke server",Host="localhost",User="tester",Env="Development",Disk=56,Inodes=5,Ram=9,Status="Connected"});
+                var window = new MainWindow(testStore,smokeMode:true);
+                MainWindow=window;
+                window.Show();window.UpdateLayout();
+                window.SmokeTestPages();
                 if(window.Icon is null || AppAppearance.Logo.Width<=0)throw new InvalidOperationException("Logo unavailable");
                 AppAppearance.Apply("Dark");
                 if(AppAppearance.Canvas.Color.ToString()!="#FF111827")throw new InvalidOperationException("Dark palette");
                 AppAppearance.Apply("Light");
                 if(AppAppearance.Canvas.Color.ToString()!="#FFF7F8FA")throw new InvalidOperationException("Light palette");
+                AppAppearance.Apply("System");
+                // Force template realization before repeated palette updates.
+                for(int i=0;i<3;i++)
+                {
+                    AppAppearance.Apply("Dark");window.UpdateLayout();
+                    if(AppAppearance.Ink.IsFrozen||AppAppearance.Surface.IsFrozen||AppAppearance.Backdrop.IsFrozen||AppAppearance.BackStart.IsFrozen)throw new InvalidOperationException("Theme resources frozen");
+                    if(AppAppearance.Ink.Color.ToString()!="#FFE5E7EB")throw new InvalidOperationException("Dark foreground did not refresh");
+                    AppAppearance.Apply("Light");window.UpdateLayout();
+                    if(AppAppearance.Ink.Color.ToString()!="#FF253447")throw new InvalidOperationException("Light foreground did not refresh");
+                }
                 AppAppearance.Apply("System");
                 var test=new Server{Name="Smoke",Host="localhost",User="tester",Authentication="Password",Elevation="Su"};
                 if(!LinuxAdapter.Valid(test))throw new InvalidOperationException("Valid server rejected");
