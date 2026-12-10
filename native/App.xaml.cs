@@ -56,6 +56,9 @@ public partial class App : Application
                 test.LastAutoCleanupAttempt=now.AddHours(-25);if(!CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown expiry failure");
                 test.Status="Failed";if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Invalid health must not qualify");
                 SecretField.SmokeTest();
+                CleanupScriptRules.SmokeTest();
+                var cleanDialog=new CleanScriptsDialog(window,testStore,testStore.Data.Servers[0],(_,_)=>throw new InvalidOperationException("Smoke test must not execute scripts"));
+                cleanDialog.Close();
                 if(window.WindowStyle!=WindowStyle.None||window.WindowStartupLocation!=WindowStartupLocation.CenterScreen)throw new InvalidOperationException("Glass window configuration missing");
                 if(!Resources.Contains("GlassAccent"))throw new InvalidOperationException("Glass palette missing");
                 var probe=new System.Windows.Controls.Button{Content="Smoke"};
@@ -68,6 +71,8 @@ public partial class App : Application
                     c.Style=(Style)FindResource(c.GetType());c.ApplyTemplate();
                     if(c.Template==null)throw new InvalidOperationException("Glass control template missing: "+c.GetType().Name);
                 }
+                combo.Measure(new Size(190,44));combo.Arrange(new Rect(0,0,190,44));combo.UpdateLayout();
+                if(combo.Template.FindName("SelectedLabel",combo)==null||combo.Template.FindName("DropArrow",combo)==null||combo.ActualHeight<44)throw new InvalidOperationException("Closed dropdown layout regression");
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
