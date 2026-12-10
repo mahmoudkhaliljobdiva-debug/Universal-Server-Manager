@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     NativeRelease? availableUpdate;
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     readonly Button updateButton = new() { Content = "Check for updates" };
-    bool editingServer;
+    bool editingServer,cleanDialogOpen;
     readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     readonly Dictionary<string,Button> themeButtons = new();
     readonly Dictionary<string,Button> navButtons = new();
@@ -103,7 +103,7 @@ public sealed class MainWindow : Window
     static void Put(Grid g, UIElement item,int col){Grid.SetColumn(item,col);g.Children.Add(item);}
     static ComboBox Combo(IEnumerable<string> choices,string current)
     {
-        var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,MinWidth=130,Padding=new Thickness(7),Margin=new Thickness(0,4,8,8)};return c;
+        var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,MinWidth=170,MinHeight=44,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,4,8,8)};return c;
     }
     static TextBox Field(StackPanel p,string label,string value)
     {p.Children.Add(Text(label,12,false,Gray));var t=new TextBox{Text=value,Margin=new Thickness(0,4,0,12)};p.Children.Add(t);return t;}
@@ -147,8 +147,8 @@ public sealed class MainWindow : Window
         {var k=new StackPanel();k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),34,true,color));Put(kpis,new Border{Background=AppAppearance.Field,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(18),Margin=new Thickness(0,18,col==2?0:12,8),Child=k},col);}
         p.Children.Add(kpis);
         var row=Row();
-        var q=new TextBox{Text=search,Width=240,Margin=new Thickness(0,8,8,8),ToolTip="Search by server name, IP or username"};
-        var env=Combo(new[]{"All"}.Concat(Environments),filter);
+        var q=new TextBox{Text=search,Width=280,Height=44,Margin=new Thickness(0,4,10,8),VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Search by server name, IP or username"};
+        var env=Combo(new[]{"All"}.Concat(Environments),filter);env.Width=190;env.Height=44;System.Windows.Automation.AutomationProperties.SetName(env,"Environment filter");
         row.Children.Add(q);row.Children.Add(env);p.Children.Add(row);
         var results=new StackPanel();p.Children.Add(results);
         void Fill()
@@ -162,7 +162,8 @@ public sealed class MainWindow : Window
                 var top=new DockPanel();
                 var right=Row();var status=Status(s);
                 right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
-                var refresh=AsyncButton("Refresh",()=>Run(s,"health"));refresh.Margin=new Thickness(12,0,0,0);right.Children.Add(refresh);
+                var refresh=AsyncButton("Refresh",()=>Run(s,"health"));refresh.Margin=new Thickness(12,0,6,0);right.Children.Add(refresh);
+                var clean=Button("Clean",()=>OpenCleanScripts(s));clean.Margin=new Thickness(0);clean.IsEnabled=!running.Contains(s.Id)&&!bulkRunning&&!refreshing&&!installingUpdate;clean.ToolTip="Open cleanup script library";right.Children.Add(clean);
                 DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
                 var identity=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
                 var name=Text("▤  "+s.Name,15,true);
@@ -199,6 +200,50 @@ public sealed class MainWindow : Window
         env.SelectionChanged+=(_,_)=>{filter=(string?)env.SelectedItem??"All";Fill();};
         Fill();
         Note(p,"Click a server name to edit its settings. Disk and inodes: highest reported non-excluded filesystem. N/A means unavailable.");
+    }
+    void OpenCleanScripts(Server s)
+    {
+        if(cleanDialogOpen||refreshing||bulkRunning||installingUpdate||editingServer||running.Contains(s.Id)||!Data.Servers.Contains(s))return;
+        cleanDialogOpen=true;
+        try
+        {
+            var dialog=new CleanScriptsDialog(this,store,s,(script,elevate)=>RunCleanupScript(s,script,elevate));
+            dialog.ShowDialog();
+        }
+        finally{cleanDialogOpen=false;Render();}
+    }
+    async Task<string> RunCleanupScript(Server s,CleanupScript script,bool elevate)
+    {
+        if(!cleanDialogOpen||closing.IsCancellationRequested||installingUpdate||bulkRunning||refreshing||!Data.Servers.Contains(s)||running.Contains(s.Id)||!Data.CleanupScripts.Contains(script))
+            return "Skipped: the server or reviewed script is no longer available.";
+        running.Add(s.Id);
+        bool acquired=false;string status="Failed",output="";
+        try
+        {
+            await slots.WaitAsync(closing.Token);acquired=true;
+            var before=await adapter.ExecuteAsync(s,"health",closing.Token);
+            ApplyHealth(s,before);output="BEFORE HEALTH\n"+before.Output;
+            if(before.ExitCode!=0)throw new InvalidOperationException("Health preflight failed; script not executed.");
+            if(adapter is not LinuxAdapter linux)throw new InvalidOperationException("This server does not support Bash scripts.");
+            var result=await linux.ExecuteReviewedScriptAsync(s,script,elevate,closing.Token);
+            output+="\nSCRIPT OUTPUT (exit "+result.ExitCode+")\n"+result.Output;
+            var after=await adapter.ExecuteAsync(s,"health",closing.Token);
+            ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
+            status=result.ExitCode==0&&after.ExitCode==0?"Completed":"Failed";
+        }
+        catch(Exception e){output+="\n"+e.Message;}
+        finally
+        {
+            if(acquired)slots.Release();running.Remove(s.Id);
+            if(output.Length>120000)output=output[..120000]+"\n[Output truncated]";
+            if(!closing.IsCancellationRequested)
+            {
+                Data.History.Insert(0,new(DateTimeOffset.Now.ToString("u"),s.Name,"Script: "+script.Title,status,output));
+                if(Data.History.Count>200)Data.History.RemoveRange(200,Data.History.Count-200);
+                lastOutput=status+"\n"+output;message.Text=s.Name+" · "+script.Title+" · "+status;Save();Render();
+            }
+        }
+        return status+"\n"+output;
     }
     StackPanel Metric(string label,int? value)
     {
@@ -414,7 +459,7 @@ public sealed class MainWindow : Window
     }
     async Task RefreshAll(bool scheduled=false)
     {
-        if(refreshing||bulkRunning||installingUpdate||editingServer)return;refreshing=true;
+        if(refreshing||bulkRunning||installingUpdate||editingServer||cleanDialogOpen)return;refreshing=true;
         try
         {
             var servers=Data.Servers.ToArray();
@@ -552,7 +597,7 @@ public sealed class MainWindow : Window
         if(installingUpdate||checkingUpdate)return;
         await CheckUpdate(true);
         if(availableUpdate==null||closing.IsCancellationRequested)return;
-        if(running.Count>0||refreshing||bulkRunning){message.Text="Wait for server operations to finish before updating.";return;}
+        if(running.Count>0||refreshing||bulkRunning||cleanDialogOpen){message.Text="Wait for server operations to finish before updating.";return;}
         installingUpdate=true;bool monitoring=timer.IsEnabled;timer.Stop();updateTimer.Stop();
         try
         {
