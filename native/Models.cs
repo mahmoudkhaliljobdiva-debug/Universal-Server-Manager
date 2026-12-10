@@ -24,12 +24,14 @@ public sealed class Server
     public string Status { get; set; } = "Not checked";
     public string Last { get; set; } = "";
 }
+public sealed record CleanupScript(string Id,string Title,string Body);
 public sealed record Entry(string Time, string Server, string Action, string Status, string Output);
 public sealed class State
 {
     public int SchemaVersion { get; set; } = 1;
     public string Theme { get; set; } = "System";
     public List<Server> Servers { get; set; } = new();
+    public List<CleanupScript> CleanupScripts { get; set; } = new();
     public List<Entry> History { get; set; } = new();
     public int Warning { get; set; } = 75;
     public int Critical { get; set; } = 85;
