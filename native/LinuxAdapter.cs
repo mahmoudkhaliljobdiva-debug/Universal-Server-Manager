@@ -40,12 +40,30 @@ public sealed class LinuxAdapter : IServerAdapter
         s.Elevation is "None" or "Sudo" or "Su" &&
         Regex.IsMatch(s.ElevationUser, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\z") &&
         (string.IsNullOrEmpty(s.HostFingerprint)||Regex.IsMatch(s.HostFingerprint,@"\A(?:SHA256:)?[A-Za-z0-9+/]{43}\z"));
-    public async Task<Result> ExecuteAsync(Server s, string action, CancellationToken ct)
+    public Task<Result> ExecuteAsync(Server s, string action, CancellationToken ct)
     {
         if (!Valid(s) || !Commands.TryGetValue(action, out var command))
             throw new ArgumentException("Invalid server or operation");
-        var secrets=CredentialVault.Get(s);
         bool elevate=s.Elevation!="None" && (s.ElevateMonitoring || action is "docker" or "logs" or "journal" or "prune" or "scan" or "oldlogs" or "dockerfs" or "autoprune");
+        return ExecuteCommandAsync(s,command,elevate,ct);
+    }
+    // This path is called only by the manual script runner, never the scheduler.
+    internal Task<Result> ExecuteReviewedScriptAsync(Server s,CleanupScript script,bool elevate,CancellationToken ct)
+    {
+        if(!Valid(s))throw new ArgumentException("Invalid server.");
+        string body=CleanupScriptRules.Normalize(script.Body);
+        if(elevate&&s.Elevation=="None")throw new InvalidOperationException("Configure privilege escalation on this server first.");
+        // Encode the reviewed script as a single argument so line endings and quoting are preserved.
+        // Bash is required on the remote Linux host. No uploaded script executes locally.
+        string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(body));
+        string command="bash -c "+Quote("set -o pipefail; printf '%s' "+Quote(encoded)+" | base64 -d | bash");
+        if(elevate&&Encoding.UTF8.GetByteCount(command)>2000)
+            throw new InvalidOperationException("This script is too long for the interactive elevation channel. Use a shorter script or run without app-managed elevation.");
+        return ExecuteCommandAsync(s,command,elevate,ct);
+    }
+    async Task<Result> ExecuteCommandAsync(Server s,string command,bool elevate,CancellationToken ct)
+    {
+        var secrets=CredentialVault.Get(s);
         string elevationPassword=secrets.ElevationPassword;
         if(s.Elevation=="Sudo"&&string.IsNullOrEmpty(elevationPassword))elevationPassword=secrets.SshPassword;
         bool interactive=elevate&&(s.Elevation=="Su"||!string.IsNullOrEmpty(elevationPassword));
@@ -70,7 +88,7 @@ public sealed class LinuxAdapter : IServerAdapter
         var stderr = ReadLimited(p.StandardError);
         await p.WaitForExitAsync(timeout.Token);
         var output = await stdout + "\n" + await stderr;
-        return new(p.ExitCode, output);
+        return new(p.ExitCode, CredentialVault.Redact(output,secrets));
     }
     static string Quote(string value)=>"'"+value.Replace("'","'\"'\"'")+"'";
     static Result RunManaged(Server s,string command,bool elevate,string elevationPassword,ServerSecrets secrets,CancellationToken ct)
