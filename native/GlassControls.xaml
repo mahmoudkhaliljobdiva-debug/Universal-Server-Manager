@@ -74,22 +74,7 @@
       </Setter.Value>
     </Setter>
   </Style>
-  <!-- Use WPF's built-in ComboBox interaction template: native mouse capture,
-       keyboard navigation, popup placement and selection. Keep glass palette and sizing. -->
-  <Style TargetType="ComboBox">
-    <Setter Property="Background" Value="{DynamicResource GlassField}"/>
-    <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource GlassBorder}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="Padding" Value="12,8"/>
-    <Setter Property="MinHeight" Value="44"/>
-    <Setter Property="MinWidth" Value="170"/>
-    <Setter Property="FontSize" Value="14"/>
-    <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="MaxDropDownHeight" Value="320"/>
-    <Setter Property="SnapsToDevicePixels" Value="True"/>
-  </Style>
+  <!-- ComboBox and ComboBoxItem intentionally use the native WPF theme styles. -->
   <Style TargetType="CheckBox">
     <Setter Property="Foreground" Value="{DynamicResource GlassInk}"/>
     <Setter Property="Padding" Value="4"/>
