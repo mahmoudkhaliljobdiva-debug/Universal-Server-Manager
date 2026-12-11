@@ -132,6 +132,45 @@ public sealed class MainWindow : Window
         }
         page="Overview";Render();UpdateLayout();
     }
+    // Verify the real, loaded filter rather than an isolated template.
+    internal void SmokeTestDropdown()
+    {
+        page="Overview";filter="All";search="";Render();UpdateLayout();
+        T? Find<T>(DependencyObject root,Func<T,bool> match) where T:DependencyObject
+        {
+            if(root is T found&&match(found))return found;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            {
+                var child=Find<T>(VisualTreeHelper.GetChild(root,i),match);
+                if(child!=null)return child;
+            }
+            return null;
+        }
+        var combo=Find<ComboBox>(body,c=>System.Windows.Automation.AutomationProperties.GetName(c)=="Environment filter")
+            ??throw new InvalidOperationException("Overview filter missing");
+        combo.ApplyTemplate();
+        if(combo.ActualHeight<43||combo.ActualWidth<189)throw new InvalidOperationException("Filter size regression");
+        var popup=combo.Template.FindName("PART_Popup",combo) as System.Windows.Controls.Primitives.Popup
+            ??throw new InvalidOperationException("Native dropdown popup missing");
+        var peer=new System.Windows.Automation.Peers.ComboBoxAutomationPeer(combo);
+        var expand=(System.Windows.Automation.Provider.IExpandCollapseProvider?)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.ExpandCollapse)
+            ??throw new InvalidOperationException("Dropdown expansion provider missing");
+        expand.Expand();
+        Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+        if(!combo.IsDropDownOpen||!popup.IsOpen)throw new InvalidOperationException("Dropdown did not open");
+        // Exercise real selection and the Overview SelectionChanged handler.
+        var selectionPeer=peer.GetChildren()?.FirstOrDefault(p=>p.GetName()=="Staging");
+        if(selectionPeer?.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem) is System.Windows.Automation.Provider.ISelectionItemProvider selector)
+            selector.Select();
+        else combo.SelectedItem="Staging";
+        if(combo.IsDropDownOpen)expand.Collapse();
+        UpdateLayout();
+        if(combo.IsDropDownOpen||popup.IsOpen||filter!="Staging"||!Equals(combo.SelectedItem,"Staging"))throw new InvalidOperationException("Dropdown selection or collapse failed");
+        bool HasServer(string name)=>Find<Button>(body,b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Edit "+name)!=null;
+        if(HasServer("Smoke server")||!HasServer("Smoke staging"))throw new InvalidOperationException("Environment filter did not update server rows");
+        combo.SelectedItem="All";UpdateLayout();
+        if(!HasServer("Smoke server")||!HasServer("Smoke staging"))throw new InvalidOperationException("All filter did not restore server rows");
+    }
     void Overview()
     {
         var p=Card(body);Heading(p,"Server Management Center");
