@@ -65,13 +65,13 @@ public partial class App : Application
                 var probe=new System.Windows.Controls.Button{Content="Smoke"};
                 var box=new System.Windows.Controls.TextBox{Text="Smoke"};
                 var password=new System.Windows.Controls.PasswordBox();
-                var combo=new System.Windows.Controls.ComboBox{ItemsSource=new[]{"A","B"},SelectedIndex=0};
                 var progress=new System.Windows.Controls.ProgressBar{Value=50};
-                foreach(var c in new System.Windows.Controls.Control[]{probe,box,password,combo,progress})
+                foreach(var c in new System.Windows.Controls.Control[]{probe,box,password,progress})
                 {
                     c.Style=(Style)FindResource(c.GetType());c.ApplyTemplate();
                     if(c.Template==null)throw new InvalidOperationException("Glass control template missing: "+c.GetType().Name);
                 }
+                // Native ComboBox templates resolve in the visual tree, not on detached probes.
                 AppAppearance.Apply("Dark");window.SmokeTestDropdown();
                 AppAppearance.Apply("Light");window.SmokeTestDropdown();
                 AppAppearance.Apply("System");
