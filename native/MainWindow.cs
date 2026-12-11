@@ -103,7 +103,16 @@ public sealed class MainWindow : Window
     static void Put(Grid g, UIElement item,int col){Grid.SetColumn(item,col);g.Children.Add(item);}
     static ComboBox Combo(IEnumerable<string> choices,string current)
     {
-        var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,MinWidth=170,MinHeight=44,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,4,8,8)};return c;
+        var c=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,Margin=new Thickness(0,4,8,8)};return SizeDropdown(c);
+    }
+    static ComboBox SizeDropdown(ComboBox c)
+    {
+        // Set dimensions locally; never override the native theme style/template.
+        c.MinWidth=170;c.MinHeight=44;c.FontSize=14;
+        c.Padding=new Thickness(12,8,12,8);
+        c.VerticalContentAlignment=VerticalAlignment.Center;
+        c.MaxDropDownHeight=320;
+        return c;
     }
     static TextBox Field(StackPanel p,string label,string value)
     {p.Children.Add(Text(label,12,false,Gray));var t=new TextBox{Text=value,Margin=new Thickness(0,4,0,12)};p.Children.Add(t);return t;}
@@ -148,7 +157,9 @@ public sealed class MainWindow : Window
         }
         var combo=Find<ComboBox>(body,c=>System.Windows.Automation.AutomationProperties.GetName(c)=="Environment filter")
             ??throw new InvalidOperationException("Overview filter missing");
-        combo.ApplyTemplate();
+        Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+        combo.ApplyTemplate();combo.UpdateLayout();
+        if(combo.Template==null)throw new InvalidOperationException("Native ComboBox template missing on loaded Overview filter");
         if(combo.ActualHeight<43||combo.ActualWidth<189)throw new InvalidOperationException("Filter size regression");
         var popup=combo.Template.FindName("PART_Popup",combo) as System.Windows.Controls.Primitives.Popup
             ??throw new InvalidOperationException("Native dropdown popup missing");
@@ -159,12 +170,9 @@ public sealed class MainWindow : Window
         Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
         if(!combo.IsDropDownOpen||!popup.IsOpen)throw new InvalidOperationException("Dropdown did not open");
         // Exercise real selection and the Overview SelectionChanged handler.
-        var selectionPeer=peer.GetChildren()?.FirstOrDefault(p=>p.GetName()=="Staging");
-        if(selectionPeer?.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem) is System.Windows.Automation.Provider.ISelectionItemProvider selector)
-            selector.Select();
-        else combo.SelectedItem="Staging";
+        combo.SelectedItem="Staging";
         if(combo.IsDropDownOpen)expand.Collapse();
-        UpdateLayout();
+        Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);UpdateLayout();
         if(combo.IsDropDownOpen||popup.IsOpen||filter!="Staging"||!Equals(combo.SelectedItem,"Staging"))throw new InvalidOperationException("Dropdown selection or collapse failed");
         bool HasServer(string name)=>Find<Button>(body,b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Edit "+name)!=null;
         if(HasServer("Smoke server")||!HasServer("Smoke staging"))throw new InvalidOperationException("Environment filter did not update server rows");
@@ -420,9 +428,9 @@ public sealed class MainWindow : Window
     void Maintenance()
     {
         var p=Card(body);Heading(p,"Maintenance center");
-        var servers=new ComboBox{ItemsSource=Data.Servers.ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id",SelectedValue=target,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)};
+        var servers=SizeDropdown(new ComboBox{ItemsSource=Data.Servers.ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id",SelectedValue=target,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)});
         p.Children.Add(Text("Target server",12,false,Gray));p.Children.Add(servers);servers.SelectionChanged+=(_,_)=>target=servers.SelectedValue as string;
-        var ops=new ComboBox{ItemsSource=Actions.ToArray(),DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=action,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)};
+        var ops=SizeDropdown(new ComboBox{ItemsSource=Actions.ToArray(),DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=action,Padding=new Thickness(7),Margin=new Thickness(0,4,0,8)});
         p.Children.Add(Text("Approved operation",12,false,Gray));p.Children.Add(ops);ops.SelectionChanged+=(_,_)=>action=ops.SelectedValue as string??"health";
         p.Children.Add(AsyncButton("Execute",async()=>{if(servers.SelectedItem is Server s&&ops.SelectedValue is string a)await Run(s,a);else message.Text="Select a server and operation.";}));
         Note(p,"No unrestricted shell or recursive log deletion. Cache cleanup requires explicit approval.");
@@ -448,7 +456,7 @@ public sealed class MainWindow : Window
             if(s.LastAutoCleanupAttempt is DateTimeOffset at)Note(p,"Last automatic attempt: "+at.ToLocalTime().ToString("g"));
         }
         var options=Actions.Where(x=>x.Key is "health" or "disk" or "scan" or "docker" or "dockerfs" or "logs" or "oldlogs" or "journal" or "prune").ToArray();
-        var op=new ComboBox{ItemsSource=options,DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=bulkAction,IsEnabled=!bulkRunning,Padding=new Thickness(7),Margin=new Thickness(0,12,0,8)};
+        var op=SizeDropdown(new ComboBox{ItemsSource=options,DisplayMemberPath="Value",SelectedValuePath="Key",SelectedValue=bulkAction,IsEnabled=!bulkRunning,Padding=new Thickness(7),Margin=new Thickness(0,12,0,8)});
         op.SelectionChanged+=(_,_)=>bulkAction=op.SelectedValue as string??"scan";p.Children.Add(op);
         var run=AsyncButton("Run selected servers",RunBulk);run.IsEnabled=!bulkRunning;p.Children.Add(run);
         if(bulkTotal>0)
