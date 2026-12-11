@@ -19,6 +19,7 @@ public partial class App : Application
             {
                 var testStore=new StateStore(memoryOnly:true);
                 testStore.Data.Servers.Add(new Server{Name="Smoke server",Host="localhost",User="tester",Env="Development",Disk=56,Inodes=5,Ram=9,Status="Connected"});
+                testStore.Data.Servers.Add(new Server{Name="Smoke staging",Host="localhost",User="tester",Env="Staging",Disk=20,Inodes=5,Ram=9,Status="Connected"});
                 var window = new MainWindow(testStore,smokeMode:true);
                 MainWindow=window;
                 window.Show();window.UpdateLayout();
@@ -71,8 +72,9 @@ public partial class App : Application
                     c.Style=(Style)FindResource(c.GetType());c.ApplyTemplate();
                     if(c.Template==null)throw new InvalidOperationException("Glass control template missing: "+c.GetType().Name);
                 }
-                combo.Measure(new Size(190,44));combo.Arrange(new Rect(0,0,190,44));combo.UpdateLayout();
-                if(combo.Template.FindName("SelectedLabel",combo)==null||combo.Template.FindName("DropArrow",combo)==null||combo.ActualHeight<44)throw new InvalidOperationException("Closed dropdown layout regression");
+                AppAppearance.Apply("Dark");window.SmokeTestDropdown();
+                AppAppearance.Apply("Light");window.SmokeTestDropdown();
+                AppAppearance.Apply("System");
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
