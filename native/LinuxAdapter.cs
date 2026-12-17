@@ -51,6 +51,7 @@ public sealed class LinuxAdapter : IServerAdapter
     internal Task<Result> ExecuteReviewedScriptAsync(Server s,CleanupScript script,bool elevate,CancellationToken ct)
     {
         if(!Valid(s))throw new ArgumentException("Invalid server.");
+        if(!script.AppliesTo(s)||script.ReviewOnly||(script.RequiresElevation&&!elevate))throw new InvalidOperationException("Script is not authorized for this target or privilege mode.");
         string body=CleanupScriptRules.Normalize(script.Body);
         if(elevate&&s.Elevation=="None")throw new InvalidOperationException("Configure privilege escalation on this server first.");
         // Encode the reviewed script as a single argument so line endings and quoting are preserved.
