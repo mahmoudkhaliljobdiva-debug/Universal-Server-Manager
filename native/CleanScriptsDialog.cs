@@ -25,6 +25,13 @@ internal static class CleanupScriptRules
     {
         var script=Create("Quick clean","echo test\r\n");
         if(script.Body!="echo test\n")throw new InvalidOperationException("Script normalization failed");
+        var scoped=script with{TargetHost="example.invalid",TargetPort=22,RequiresElevation=true};
+        var allowed=new Server{Host="example.invalid",Port=22};
+        var other=new Server{Host="other.invalid",Port=22};
+        if(!scoped.AppliesTo(allowed)||scoped.AppliesTo(other)||!script.AppliesTo(other))throw new InvalidOperationException("Script target scope failed");
+        allowed.Port=2222;if(scoped.AppliesTo(allowed))throw new InvalidOperationException("Script port scope failed");
+        var restored=System.Text.Json.JsonSerializer.Deserialize<CleanupScript>(System.Text.Json.JsonSerializer.Serialize(scoped));
+        if(restored!=scoped)throw new InvalidOperationException("Scoped script persistence failed");
         foreach(var bad in new[]{"","a\0b",new string('x',MaxBytes+1)})
         {
             bool rejected=false;try{Normalize(bad);}catch(ArgumentException){rejected=true;}
