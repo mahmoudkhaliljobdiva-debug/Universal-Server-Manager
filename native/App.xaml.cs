@@ -60,6 +60,7 @@ public partial class App : Application
                 CleanupScriptRules.SmokeTest();
                 var cleanDialog=new CleanScriptsDialog(window,testStore,testStore.Data.Servers[0],(_,_)=>throw new InvalidOperationException("Smoke test must not execute scripts"));
                 cleanDialog.Close();
+                if(!window.ShowInTaskbar||window.Topmost)throw new InvalidOperationException("Main window taskbar settings incorrect");
                 if(window.WindowStyle!=WindowStyle.None||window.WindowStartupLocation!=WindowStartupLocation.CenterScreen)throw new InvalidOperationException("Glass window configuration missing");
                 if(!Resources.Contains("GlassAccent"))throw new InvalidOperationException("Glass palette missing");
                 var probe=new System.Windows.Controls.Button{Content="Smoke"};
