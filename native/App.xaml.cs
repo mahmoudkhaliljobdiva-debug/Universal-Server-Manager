@@ -46,16 +46,7 @@ public partial class App : Application
                 try{CredentialVault.Save(test,secret);if(CredentialVault.Get(test)!=secret)throw new InvalidOperationException("Credential roundtrip failed");if(CredentialVault.Redact("smoke-test-login",secret)!="[REDACTED]")throw new InvalidOperationException("Redaction failed");}finally{CredentialVault.Delete(test);}
                 var sample=new LinuxAdapter().ParseHealth("/dev/sda 100 40 60 40% /\n__INODES__\n/dev/sda 100 20 80 20% /\n__MEMORY__\nMem: 100 50 20 0 30 60\n");
                 if(sample.Disk!=40||sample.Inodes!=20||sample.Ram!=40)throw new InvalidOperationException("Metric parser failed");
-                var now=DateTimeOffset.UtcNow;
-                if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cleanup must default to off");
-                test.AutoCleanup=true;test.Disk=79;test.Status="Connected";
-                if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cleanup threshold failure");
-                test.Disk=80;
-                if(!CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("80 percent must qualify");
-                test.Env="Production";if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Production exclusion failure");
-                test.Env="Staging";test.LastAutoCleanupAttempt=now.AddHours(-1);if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown failure");
-                test.LastAutoCleanupAttempt=now.AddHours(-25);if(!CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Cooldown expiry failure");
-                test.Status="Failed";if(CleanupPolicy.Eligible(test,now))throw new InvalidOperationException("Invalid health must not qualify");
+                CleanupPolicy.SmokeTest();
                 SecretField.SmokeTest();
                 CleanupScriptRules.SmokeTest();
                 var cleanDialog=new CleanScriptsDialog(window,testStore,testStore.Data.Servers[0],(_,_)=>throw new InvalidOperationException("Smoke test must not execute scripts"));
