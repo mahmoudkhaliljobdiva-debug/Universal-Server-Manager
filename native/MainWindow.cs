@@ -16,7 +16,9 @@ public sealed class MainWindow : Window
     readonly CancellationTokenSource closing = new();
     readonly HashSet<string> running = new();
     readonly SemaphoreSlim slots = new(5);
-    bool refreshing;
+    bool refreshing,scheduleRunning;
+    string scheduleStatus="No scheduled cycle yet";
+    int scheduleDone,scheduleTotal;
     bool bulkRunning;
     readonly HashSet<string> bulkSelected = new();
     string bulkAction = "scan";
@@ -55,26 +57,20 @@ public sealed class MainWindow : Window
         updateButton.Click += async (_,_) => await UpdateClicked();
         DockPanel.SetDock(updateButton,Dock.Right); title.Children.Add(updateButton);
         var titleText = new StackPanel { VerticalAlignment=VerticalAlignment.Center };
-        titleText.Children.Add(Text("Universal Server Manager",26,true));
-        titleText.Children.Add(Text("Infrastructure monitoring & maintenance · v" + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
-        var brand = new Grid();brand.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});brand.ColumnDefinitions.Add(new ColumnDefinition());
-        brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
-        Grid.SetColumn(titleText,1);brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
+        titleText.Children.Add(Text("Universal Server Manager",28,true));
+        titleText.Children.Add(Text("Server operations · v" + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
+        title.Children.Add(titleText); header.Children.Add(title);
         var nav = new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center};
         foreach(var name in new[]{"Overview","Maintenance","Disk Cleanup","Schedules","History","Settings"})
         {
             var b=Button(name,()=>{page=name;Render();});
             b.Margin=new Thickness(3);navButtons[name]=b;nav.Children.Add(b);
         }
-        header.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(5),Child=nav,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,18,0,12)});
-        var appearance=Row(); appearance.Margin=new Thickness(0,0,0,10); appearance.HorizontalAlignment=HorizontalAlignment.Center;
-        var appearanceLabel=Text("Theme",12,false,Gray); appearanceLabel.Margin=new Thickness(0,0,10,0); appearance.Children.Add(appearanceLabel);
-        foreach(var mode in new[]{"Light","Dark","System"}) { var b=Button(mode,()=>SelectTheme(mode)); themeButtons[mode]=b; appearance.Children.Add(b); }
-        header.Children.Add(appearance); RefreshThemeButtons();
+        header.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(5),Child=nav,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,18,0,8)});
         message.Foreground = Amber; message.TextAlignment=TextAlignment.Center;message.Margin=new Thickness(0,2,0,0);header.Children.Add(message);
         body.Margin=new Thickness(28,0,28,24);body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(body);
         timer.Tick += async (_,_) => await RefreshAll(true);
-        Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
+        Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start(); timer.Interval=TimeSpan.FromMinutes(Math.Clamp(Data.ScheduleMinutes,1,1440));if(Data.ScheduleEnabled)timer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
         Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
@@ -133,7 +129,7 @@ public sealed class MainWindow : Window
     }
     void Render()
     {
-        body.Children.Clear();
+        body.Children.Clear();themeButtons.Clear();
         foreach(var (key,b) in navButtons)
         {
             b.Background=key==page?AppAppearance.Selected:AppAppearance.Field;
@@ -350,7 +346,7 @@ public sealed class MainWindow : Window
     }
     void Edit(Server? old, Server? preset = null)
     {
-        if(editingServer||installingUpdate)return;
+        if(editingServer||installingUpdate||scheduleRunning)return;
         if(old!=null&&(bulkRunning||running.Contains(old.Id))){message.Text="Wait for the operation to finish.";return;}
         ServerSecrets saved;
         try{saved=old==null?new():CredentialVault.Get(old);}
@@ -479,7 +475,7 @@ public sealed class MainWindow : Window
     void DiskCleanup()
     {
         var profiles=Card(body);Heading(profiles,"Server maintenance profiles");
-        Note(profiles,"Import a local runbook to assign operations to exact server addresses. Click a server to review or run its scripts. No imported scripts run automatically.");
+        Note(profiles,"Import a local runbook to assign operations to exact server addresses. Click a server to review scripts. Only recognized operations may run on the explicitly enabled schedule.");
         profiles.Children.Add(Button("Import maintenance runbook",ImportMaintenanceRunbook));
         foreach(var group in Data.CleanupScripts.Where(x=>!string.IsNullOrEmpty(x.TargetHost)).GroupBy(x=>(x.TargetHost,x.TargetPort)))
         {
@@ -501,7 +497,7 @@ public sealed class MainWindow : Window
             Line(p);var row=new DockPanel();
             var check=new CheckBox{Content=s.Name+" · "+s.Env+" · Disk "+(s.Disk is null?"N/A":s.Disk+"%"),IsChecked=bulkSelected.Contains(s.Id),IsEnabled=!bulkRunning,VerticalAlignment=VerticalAlignment.Center};
             check.Checked+=(_,_)=>bulkSelected.Add(s.Id);check.Unchecked+=(_,_)=>bulkSelected.Remove(s.Id);
-            var auto=Button(s.AutoCleanup?"Auto-clean: On":"Auto-clean: Off",()=>ToggleCleanup(s));auto.IsEnabled=!bulkRunning&&!running.Contains(s.Id);
+            var auto=Button(s.RunbookScheduleEnabled?"Schedule: On":"Schedule: Off",()=>ToggleCleanup(s));auto.IsEnabled=!bulkRunning&&!refreshing&&!running.Contains(s.Id);
             DockPanel.SetDock(auto,Dock.Right);row.Children.Add(auto);row.Children.Add(check);p.Children.Add(row);
             if(s.LastAutoCleanupAttempt is DateTimeOffset at)Note(p,"Last automatic attempt: "+at.ToLocalTime().ToString("g"));
         }
@@ -515,21 +511,35 @@ public sealed class MainWindow : Window
             p.Children.Add(Text(bulkDone+" / "+bulkTotal+" finished · "+bulkSummary,12,false,Gray));
         }
         var policy=Card(body);Heading(policy,"Automatic cleanup policy");
-        Note(policy,"Threshold: 80% · Cooldown: 24 hours per server · Cache age: over 24 hours · Production excluded. Only the local Docker daemon is eligible, and only if its own filesystem is at least 80% used. Automatic cleanup is off until individually authorized. The app must stay open, connected to the network, with monitoring running.");
-        policy.Children.Add(Button(timer.IsEnabled?"Stop monitoring":"Start monitoring",()=>{if(timer.IsEnabled)timer.Stop();else timer.Start();Render();}));
+        Note(policy,"Threshold: "+Data.Critical+"% (Settings) · Sequential runbook · 24-hour cooldown · Production excluded. Registry and unreviewed shell scripts remain manual. App must remain open and connected.");
+        policy.Children.Add(Button(timer.IsEnabled?"Stop schedule":"Start schedule",ToggleSchedule));
         var output=Card(body);Heading(output,"Last operation output");Output(output,lastOutput);
+    }
+    void ToggleSchedule()
+    {
+        if(installingUpdate)return;
+        bool enable=!timer.IsEnabled;
+        if(enable&&GlassDialog.Show(this,"Start the sequential runbook schedule? Only authorized non-Production servers at or above the critical disk threshold will run recognized operations. Other scripts remain manual.","Start schedule",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        bool previous=Data.ScheduleEnabled;Data.ScheduleEnabled=enable;
+        try{store.Save();}
+        catch{Data.ScheduleEnabled=previous;message.Text="Could not save schedule state.";return;}
+        if(enable){timer.Interval=TimeSpan.FromMinutes(Math.Clamp(Data.ScheduleMinutes,1,1440));timer.Start();}
+        else timer.Stop();
+        Render();
     }
     void ToggleCleanup(Server s)
     {
-        if(running.Contains(s.Id)||bulkRunning||installingUpdate)return;
-        if(!s.AutoCleanup)
+        if(running.Contains(s.Id)||refreshing||bulkRunning||installingUpdate)return;
+        if(!s.RunbookScheduleEnabled)
         {
             if(string.Equals(s.Env,"Production",StringComparison.OrdinalIgnoreCase)){message.Text="Automatic cleanup is not allowed on Production.";return;}
-            if(GlassDialog.Show(this,"Authorize automatic removal of unused Docker build cache older than 24 hours on "+s.Name+" ("+s.Host+") whenever disk and Docker filesystem usage reach 80%? At most one attempt per 24 hours while monitoring is active. This may slow builds. No other data will be deleted.","Authorize automatic cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+            var actions=Data.CleanupScripts.Where(x=>CleanupPolicy.ScheduledAction(x,s)!=null).ToArray();
+            if(actions.Length==0){message.Text="Import a runbook with recognized operations for this server first.";return;}
+            if(GlassDialog.Show(this,"Authorize scheduled operations on "+s.Name+" ("+s.Host+") when disk is at or above the critical setting?\n\n"+string.Join("\n",actions.Select(x=>x.Title))+"\n\nOnly recognized operations run; build cache is restricted to unused cache older than 24 hours. Other scripts remain manual.","Authorize runbook schedule",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         }
-        bool old=s.AutoCleanup;s.AutoCleanup=!old;
-        try{store.Save();message.Text=s.Name+" · Automatic cleanup "+(s.AutoCleanup?"enabled":"disabled");}
-        catch{s.AutoCleanup=old;message.Text="Could not persist cleanup authorization.";}
+        bool old=s.RunbookScheduleEnabled;s.RunbookScheduleEnabled=!old;
+        try{store.Save();message.Text=s.Name+" · Schedule "+(s.RunbookScheduleEnabled?"enabled":"disabled");}
+        catch{s.RunbookScheduleEnabled=old;message.Text="Could not persist schedule authorization.";}
         Render();
     }
     async Task RunBulk()
@@ -556,22 +566,71 @@ public sealed class MainWindow : Window
     }
     async Task RefreshAll(bool scheduled=false)
     {
-        if(refreshing||bulkRunning||installingUpdate||editingServer||cleanDialogOpen)return;refreshing=true;
+        if(refreshing||bulkRunning||installingUpdate||editingServer||cleanDialogOpen||running.Count>0)return;
+        refreshing=true;scheduleRunning=scheduled;
         try
         {
             var servers=Data.Servers.ToArray();
-            await Task.WhenAll(servers.Select(s=>Run(s,"health")));
-            if(scheduled&&timer.IsEnabled&&!closing.IsCancellationRequested)
+            if(!scheduled){await Task.WhenAll(servers.Select(s=>Run(s,"health")));return;}
+            scheduleDone=0;scheduleTotal=servers.Length;scheduleStatus="Checking servers sequentially";Render();
+            foreach(var s in servers)
             {
-                foreach(var s in servers)
+                if(!timer.IsEnabled||closing.IsCancellationRequested)break;
+                if(!Data.Servers.Contains(s))continue;
+                scheduleStatus="Checking "+s.Name;Render();
+                string health=await Run(s,"health",true);
+                if(health=="Completed"&&timer.IsEnabled&&CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow,Data.Critical))
+                    await RunScheduledProfile(s);
+                else if(health!="Completed")scheduleStatus=s.Name+" · Health check failed";
+                scheduleDone++;Render();
+            }
+            scheduleStatus=timer.IsEnabled?"Cycle finished · "+DateTimeOffset.Now.ToString("g"):"Schedule stopped";
+        }
+        finally{scheduleRunning=false;refreshing=false;Render();}
+    }
+    async Task RunScheduledProfile(Server s)
+    {
+        var scripts=Data.CleanupScripts.Where(x=>CleanupPolicy.ScheduledAction(x,s)!=null).ToArray();
+        if(scripts.Length==0)return;
+        // Reserve cooldown before any operation; a failure or restart does not repeat cleanup.
+        var previous=s.LastAutoCleanupAttempt;s.LastAutoCleanupAttempt=DateTimeOffset.UtcNow;
+        try{store.Save();}catch{s.LastAutoCleanupAttempt=previous;message.Text="Schedule aborted: cannot persist cooldown.";return;}
+        if(adapter is not LinuxAdapter linux)return;
+        int critical=Data.Critical;
+        running.Add(s.Id);Render();
+        try
+        {
+            foreach(var script in scripts)
+            {
+                if(!timer.IsEnabled||closing.IsCancellationRequested||!Data.Servers.Contains(s)||!s.RunbookScheduleEnabled||s.Status!="Connected"||s.Disk is null||s.Disk<critical)break;
+                string status="Failed",output="";bool acquired=false;
+                try
                 {
-                    if(!timer.IsEnabled||closing.IsCancellationRequested)break;
-                    if(Data.Servers.Contains(s)&&CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow))
-                        await Run(s,"autoprune",true);
+                    scheduleStatus=s.Name+" · "+script.Title;Render();
+                    await slots.WaitAsync(closing.Token);acquired=true;
+                    var before=await adapter.ExecuteAsync(s,"health",closing.Token);ApplyHealth(s,before);output="BEFORE HEALTH\n"+before.Output;
+                    if(before.ExitCode!=0||s.Status!="Connected"||s.Disk is null||s.Disk<critical||!timer.IsEnabled){status="Skipped";break;}
+                    var result=await linux.ExecuteScheduledActionAsync(s,script,critical,closing.Token);
+                    output+="\nOPERATION\n"+result.Output;
+                    var after=await adapter.ExecuteAsync(s,"health",closing.Token);ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
+                    status=result.ExitCode==0&&after.ExitCode==0?(result.Output.Contains("USM_AUTO_SKIPPED:")?"Skipped":"Completed"):"Failed";
                 }
+                catch(Exception e){output+="\n"+e.Message;}
+                finally
+                {
+                    if(acquired)slots.Release();
+                    if(output.Length>120000)output=output[..120000]+"\n[Output truncated]";
+                    if(!closing.IsCancellationRequested)
+                    {
+                        Data.History.Insert(0,new(DateTimeOffset.Now.ToString("u"),s.Name,"Scheduled: "+script.Title,status,output));
+                        if(Data.History.Count>200)Data.History.RemoveRange(200,Data.History.Count-200);
+                        lastOutput=status+"\n"+output;Save();Render();
+                    }
+                }
+                if(status=="Failed")break;
             }
         }
-        finally{refreshing=false;Render();}
+        finally{running.Remove(s.Id);Render();}
     }
     void ApplyHealth(Server s,Result result)
     {
@@ -582,41 +641,25 @@ public sealed class MainWindow : Window
     }
     async Task<string> Run(Server s,string a,bool approved=false)
     {
-        if(closing.IsCancellationRequested||installingUpdate||!Data.Servers.Contains(s)||running.Contains(s.Id)||(bulkRunning&&!approved))return "Skipped";
-        if(a=="autoprune"&&(!approved||!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)))return "Skipped";
+        if(closing.IsCancellationRequested||installingUpdate||!Data.Servers.Contains(s)||running.Contains(s.Id)||((bulkRunning||scheduleRunning)&&!approved))return "Skipped";
+        if(a=="autoprune")return "Skipped";
         if(a=="prune"&&!approved&&GlassDialog.Show(this,"Remove unused Docker build cache on "+s.Name+" ("+s.Host+")? This can slow future builds. Confirm authorization.","Docker maintenance",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return "Skipped";
         running.Add(s.Id);Render();bool acquired=false;string output="";string status="Failed";
         try
         {
             await slots.WaitAsync(closing.Token);acquired=true;
             Result result;
-            if(a is "prune" or "autoprune")
+            if(a=="prune")
             {
-                bool automatic=a=="autoprune";
-                if(automatic)
-                {
-                    if(!timer.IsEnabled||!CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow)){status="Skipped";return status;}
-                    var previous=s.LastAutoCleanupAttempt;s.LastAutoCleanupAttempt=DateTimeOffset.UtcNow;
-                    try{store.Save();}catch{s.LastAutoCleanupAttempt=previous;throw new InvalidOperationException("Automatic cleanup aborted: unable to persist cooldown.");}
-                }
                 var before=await adapter.ExecuteAsync(s,"health",closing.Token);
                 ApplyHealth(s,before);output="BEFORE HEALTH\n"+before.Output;
                 if(before.ExitCode!=0)throw new InvalidOperationException("Health preflight failed; cleanup not executed.");
-                if(automatic&&(s.Status!="Connected"||s.Disk is null||s.Disk<CleanupPolicy.Threshold||!timer.IsEnabled))
-                {status="Skipped";output+="\nAutomatic cleanup skipped: health threshold no longer satisfied.";return status;}
-                var docker=await adapter.ExecuteAsync(s,automatic?"dockerfs":"docker",closing.Token);
-                output+="\nBEFORE DOCKER\n"+docker.Output;
+                var docker=await adapter.ExecuteAsync(s,"docker",closing.Token);output+="\nBEFORE DOCKER\n"+docker.Output;
                 if(docker.ExitCode!=0)throw new InvalidOperationException("Docker preflight failed; cleanup not executed.");
-                if(automatic&&!timer.IsEnabled){status="Skipped";return status;}
-                var cleanup=await adapter.ExecuteAsync(s,a,closing.Token);
-                output+="\nCLEANUP\n"+cleanup.Output;
-                var after=await adapter.ExecuteAsync(s,"health",closing.Token);
-                ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
-                var dockerAfter=await adapter.ExecuteAsync(s,automatic?"dockerfs":"docker",closing.Token);
-                output+="\nAFTER DOCKER\n"+dockerAfter.Output;
-                result=new(cleanup.ExitCode!=0?cleanup.ExitCode:after.ExitCode!=0?after.ExitCode:dockerAfter.ExitCode,output);
-                if(automatic&&cleanup.ExitCode==0&&cleanup.Output.Contains("USM_AUTO_SKIPPED:"))status="Skipped";
-                else status=result.ExitCode==0?"Completed":"Failed";
+                var cleanup=await adapter.ExecuteAsync(s,a,closing.Token);output+="\nCLEANUP\n"+cleanup.Output;
+                var after=await adapter.ExecuteAsync(s,"health",closing.Token);ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
+                var dockerAfter=await adapter.ExecuteAsync(s,"docker",closing.Token);output+="\nAFTER DOCKER\n"+dockerAfter.Output;
+                status=cleanup.ExitCode==0&&after.ExitCode==0&&dockerAfter.ExitCode==0?"Completed":"Failed";
             }
             else
             {
@@ -642,10 +685,24 @@ public sealed class MainWindow : Window
     }
     void Schedules()
     {
-        var p=Card(body);Heading(p,"Local monitoring schedule");
-        p.Children.Add(Text("Refresh all configured servers every 15 minutes."));
-        p.Children.Add(Button(timer.IsEnabled?"Stop monitoring":"Start monitoring",()=>{if(timer.IsEnabled)timer.Stop();else timer.Start();Render();}));
-        Note(p,"Monitoring runs while this app is open. Automatic Docker cache cleanup runs only on explicitly enabled non-Production servers at 80% disk usage. Computer and network must be available.");
+        var p=Card(body);Heading(p,"Sequential maintenance schedule");
+        var state=Text(timer.IsEnabled?"● Active":"○ Paused",16,true,timer.IsEnabled?Green:Gray);p.Children.Add(state);
+        Note(p,"Critical disk threshold: "+Data.Critical+"% · Interval: "+Math.Clamp(Data.ScheduleMinutes,1,1440)+" minutes · 24-hour cooldown");
+        var controls=new WrapPanel();controls.Children.Add(Button(timer.IsEnabled?"Stop schedule":"Start schedule",ToggleSchedule));
+        var now=AsyncButton("Run cycle now",()=>RefreshAll(true));now.IsEnabled=timer.IsEnabled&&!refreshing;controls.Children.Add(now);
+        controls.Children.Add(Button("Import runbook",ImportMaintenanceRunbook));p.Children.Add(controls);
+        p.Children.Add(Text(scheduleStatus,13,true));
+        if(scheduleTotal>0)p.Children.Add(new ProgressBar{Minimum=0,Maximum=scheduleTotal,Value=scheduleDone,Height=9,Margin=new Thickness(0,12,0,4)});
+        Note(p,"Checks each server, runs its recognized operations only at or above the critical disk setting, rechecks disk, then moves to the next server. No concurrent scheduled servers. Stops scheduling a server once disk falls below critical or an operation fails.");
+        foreach(var s in Data.Servers)
+        {
+            Line(p);var row=new DockPanel();
+            var toggle=Button(s.RunbookScheduleEnabled?"Enabled":"Enable",()=>ToggleCleanup(s));toggle.IsEnabled=!refreshing&&!bulkRunning&&!running.Contains(s.Id);DockPanel.SetDock(toggle,Dock.Right);row.Children.Add(toggle);
+            row.Children.Add(Text(s.Name+" · "+(s.Disk is null?"N/A":s.Disk+"%"),15,true));p.Children.Add(row);
+            foreach(var script in Data.CleanupScripts.Where(x=>!string.IsNullOrEmpty(x.TargetHost)&&x.AppliesTo(s)))
+                Note(p,(CleanupPolicy.ScheduledAction(script,s)!=null?"Scheduled eligible · ":"Manual only · ")+script.Title);
+        }
+        Note(p,"Production, registry garbage collection, remote sourced scripts and reference-only entries are not executed automatically. App and network must stay available. Stop prevents new operations; an already running remote command may finish.");
     }
     void History()
     {
@@ -656,8 +713,10 @@ public sealed class MainWindow : Window
     }
     void Settings()
     {
-        var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());
-        p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}Data.Warning=a;Data.Critical=b;Save();message.Text="Settings saved.";}));
+        var appearance=Card(body);Heading(appearance,"Appearance");themeButtons.Clear();
+        var themeRow=new WrapPanel();foreach(var mode in new[]{"Light","Dark","System"}){var b=Button(mode,()=>SelectTheme(mode));themeButtons[mode]=b;themeRow.Children.Add(b);}appearance.Children.Add(themeRow);RefreshThemeButtons();
+        var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());var interval=Field(p,"Schedule interval (minutes)",Math.Clamp(Data.ScheduleMinutes,1,1440).ToString());
+        p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}if(refreshing){message.Text="Wait for the current cycle before changing thresholds.";return;}if(!int.TryParse(interval.Text,out int minutes)||minutes is <1 or >1440){message.Text="Interval must be 1–1440 minutes.";return;}Data.Warning=a;Data.Critical=b;Data.ScheduleMinutes=minutes;timer.Interval=TimeSpan.FromMinutes(minutes);Save();message.Text="Settings saved.";}));
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
         var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Public releases download without an account or access token. Downloads and installation take place inside the application. Local server settings are preserved.");
         updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
