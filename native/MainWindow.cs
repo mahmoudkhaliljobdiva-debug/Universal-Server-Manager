@@ -43,20 +43,23 @@ public sealed class MainWindow : Window
         Data.Theme = AppAppearance.Normalize(Data.Theme); AppAppearance.Apply(Data.Theme);
         Icon = AppAppearance.Logo;
         Title = "Universal Server Manager";
-        Width = Math.Min(1240,SystemParameters.WorkArea.Width-60); Height = Math.Min(860,SystemParameters.WorkArea.Height-60); MinWidth = Math.Min(730,Width); MinHeight = Math.Min(560,Height);
+        Width = Math.Min(1240,SystemParameters.WorkArea.Width-60); Height = Math.Min(860,SystemParameters.WorkArea.Height-60); MinWidth = Math.Min(500,Width); MinHeight = Math.Min(360,Height);
         FontFamily = new FontFamily("Segoe UI"); FontSize = 14; Foreground = Ink;
         Background = AppAppearance.Canvas;
-        var root = new DockPanel(); GlassChrome.Attach(this,root,true);
+        var root = new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
+        var viewport=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        GlassChrome.Attach(this,viewport,true);
         var header = new StackPanel { Margin = new Thickness(28,10,28,14),HorizontalAlignment=HorizontalAlignment.Stretch };
-        DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
+        root.Children.Add(header);
         var title = new DockPanel();
         updateButton.Click += async (_,_) => await UpdateClicked();
         DockPanel.SetDock(updateButton,Dock.Right); title.Children.Add(updateButton);
         var titleText = new StackPanel { VerticalAlignment=VerticalAlignment.Center };
         titleText.Children.Add(Text("Universal Server Manager",26,true));
         titleText.Children.Add(Text("Infrastructure monitoring & maintenance · v" + Assembly.GetExecutingAssembly().GetName().Version?.ToString(3),12,false,Gray));
-        var brand = Row(); brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
-        brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
+        var brand = new Grid();brand.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});brand.ColumnDefinitions.Add(new ColumnDefinition());
+        brand.Children.Add(new Image { Source=AppAppearance.Logo, Width=48, Height=48, Margin=new Thickness(0,0,12,0) });
+        Grid.SetColumn(titleText,1);brand.Children.Add(titleText); title.Children.Add(brand); header.Children.Add(title);
         var nav = new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center};
         foreach(var name in new[]{"Overview","Maintenance","Disk Cleanup","Schedules","History","Settings"})
         {
@@ -69,13 +72,18 @@ public sealed class MainWindow : Window
         foreach(var mode in new[]{"Light","Dark","System"}) { var b=Button(mode,()=>SelectTheme(mode)); themeButtons[mode]=b; appearance.Children.Add(b); }
         header.Children.Add(appearance); RefreshThemeButtons();
         message.Foreground = Amber; message.TextAlignment=TextAlignment.Center;message.Margin=new Thickness(0,2,0,0);header.Children.Add(message);
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(28,0,28,24), Content=body, HorizontalContentAlignment=HorizontalAlignment.Stretch };
-        body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(scroll);
+        body.Margin=new Thickness(28,0,28,24);body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(body);
         timer.Tick += async (_,_) => await RefreshAll(true);
         Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start(); await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
         Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
+        SizeChanged+=(_,_)=>{
+            bool compact=ActualWidth<780;
+            header.Margin=compact?new Thickness(12,10,12,10):new Thickness(28,10,28,14);
+            body.Margin=compact?new Thickness(12,0,12,16):new Thickness(28,0,28,24);
+            titleText.Children[0].SetValue(TextBlock.FontSizeProperty,compact?20.0:26.0);
+        };
         Render();
     }
     static TextBlock Text(string text,double size=14,bool bold=false,Brush? color=null) => new(){Text=text, FontSize=size, FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal, Foreground=color??Ink, TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center};
@@ -193,7 +201,7 @@ public sealed class MainWindow : Window
         foreach(var (label,value,color,col) in new[]{("Total servers",list.Count,Ink,0),("Healthy",healthy,Green,1),("Needs attention",list.Count-healthy,Red,2)})
         {var k=new StackPanel();k.Children.Add(Text(label,12,false,Gray));k.Children.Add(Text(value.ToString(),34,true,color));Put(kpis,new Border{Background=AppAppearance.Field,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(18),Margin=new Thickness(0,18,col==2?0:12,8),Child=k},col);}
         p.Children.Add(kpis);
-        var row=Row();
+        var row=new WrapPanel();
         var q=new TextBox{Text=search,Width=280,Height=44,Margin=new Thickness(0,4,10,8),VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Search by server name, IP or username"};
         var env=Combo(new[]{"All"}.Concat(Environments),filter);env.Width=190;env.Height=44;System.Windows.Automation.AutomationProperties.SetName(env,"Environment filter");
         row.Children.Add(q);row.Children.Add(env);p.Children.Add(row);
@@ -206,12 +214,12 @@ public sealed class MainWindow : Window
             foreach(var s in matches)
             {
                 Line(results);
-                var top=new DockPanel();
-                var right=Row();var status=Status(s);
+                var top=new StackPanel();
+                var right=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};var status=Status(s);
                 right.Children.Add(Text(running.Contains(s.Id)?"Running…":status.Label,12,true,status.Color));
                 var refresh=AsyncButton("Refresh",()=>Run(s,"health"));refresh.Margin=new Thickness(12,0,6,0);right.Children.Add(refresh);
                 var clean=Button("Clean",()=>OpenCleanScripts(s));clean.Margin=new Thickness(0);clean.IsEnabled=!running.Contains(s.Id)&&!bulkRunning&&!refreshing&&!installingUpdate;clean.ToolTip="Open cleanup script library";right.Children.Add(clean);
-                DockPanel.SetDock(right,Dock.Right);top.Children.Add(right);
+                
                 var identity=new StackPanel{HorizontalAlignment=HorizontalAlignment.Stretch};
                 var name=Text("▤  "+s.Name,15,true);
                 var edit=Button("",()=>Edit(s));
@@ -229,8 +237,9 @@ public sealed class MainWindow : Window
                 System.Windows.Automation.AutomationProperties.SetName(edit,"Edit "+s.Name);
                 identity.Children.Add(edit);
                 identity.Children.Add(Text(s.Env+" · "+s.Type+" · "+s.Host,12,false,Gray));
-                top.Children.Add(identity);
-                results.Children.Add(top);
+                var headerGrid=new Grid();headerGrid.ColumnDefinitions.Add(new ColumnDefinition());headerGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+                headerGrid.Children.Add(identity);Grid.SetColumn(right,1);headerGrid.Children.Add(right);
+                top.Children.Add(headerGrid);results.Children.Add(top);
 
                 // Keep the metric grid outside the clickable header, using the entire row width.
                 var metrics=Columns(3);
