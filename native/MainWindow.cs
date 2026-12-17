@@ -261,7 +261,7 @@ public sealed class MainWindow : Window
     }
     async Task<string> RunCleanupScript(Server s,CleanupScript script,bool elevate)
     {
-        if(!cleanDialogOpen||closing.IsCancellationRequested||installingUpdate||bulkRunning||refreshing||!Data.Servers.Contains(s)||running.Contains(s.Id)||!Data.CleanupScripts.Contains(script))
+        if(!cleanDialogOpen||closing.IsCancellationRequested||installingUpdate||bulkRunning||refreshing||!Data.Servers.Contains(s)||running.Contains(s.Id)||!Data.CleanupScripts.Contains(script)||!script.AppliesTo(s)||script.ReviewOnly||(script.RequiresElevation&&!elevate))
             return "Skipped: the server or reviewed script is no longer available.";
         running.Add(s.Id);
         bool acquired=false;string status="Failed",output="";
@@ -438,8 +438,49 @@ public sealed class MainWindow : Window
     }
     static void Output(StackPanel p,string output)
     {p.Children.Add(new TextBox{Text=string.IsNullOrEmpty(output)?"No command executed yet.":output,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas"),FontSize=12,Background=Brush("#18212F"),Foreground=Brushes.White,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,AcceptsReturn=true});}
+    void ImportMaintenanceRunbook()
+    {
+        if(bulkRunning||refreshing||installingUpdate||running.Count>0||cleanDialogOpen)return;
+        var picker=new Microsoft.Win32.OpenFileDialog{Title="Import local maintenance runbook",Filter="Runbook JSON (*.json)|*.json",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        try
+        {
+            var file=new System.IO.FileInfo(picker.FileName);
+            if(file.Length>524288)throw new InvalidOperationException("Runbook exceeds 512 KiB.");
+            var entries=System.Text.Json.JsonSerializer.Deserialize<List<CleanupScript>>(System.IO.File.ReadAllText(file.FullName),new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidOperationException("Invalid runbook.");
+            if(entries.Count is <1 or >100)throw new InvalidOperationException("Runbook must contain 1–100 operations.");
+            var incoming=new List<CleanupScript>();
+            foreach(var entry in entries)
+            {
+                if(entry==null||string.IsNullOrWhiteSpace(entry.TargetHost)||entry.TargetPort is <1 or >65535||!System.Text.RegularExpressions.Regex.IsMatch(entry.TargetHost,@"\A[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\z")||entry.Notes==null||entry.Notes.Length>2000)
+                    throw new InvalidOperationException("Every imported operation requires a valid exact host, port and notes.");
+                var validated=CleanupScriptRules.Create(entry.Title,entry.Body) with{TargetHost=entry.TargetHost,TargetPort=entry.TargetPort,Notes=entry.Notes,RequiresElevation=entry.RequiresElevation,ReviewOnly=entry.ReviewOnly};
+                if(Data.CleanupScripts.Concat(incoming).Any(x=>string.Equals(x.TargetHost,validated.TargetHost,StringComparison.OrdinalIgnoreCase)&&x.TargetPort==validated.TargetPort&&x.Title==validated.Title))continue;
+                incoming.Add(validated);
+            }
+            if(Data.CleanupScripts.Count+incoming.Count>100)throw new InvalidOperationException("Script library limit exceeded.");
+            if(incoming.Count==0){message.Text="All runbook operations already exist; no changes.";return;}
+            if(GlassDialog.Show(this,"Import "+incoming.Count+" local server-scoped operations? Existing scripts and server credentials are preserved. Nothing will execute.","Import maintenance runbook",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes)return;
+            Data.CleanupScripts.AddRange(incoming);
+            try{store.Save();}catch{foreach(var entry in incoming)Data.CleanupScripts.Remove(entry);throw;}
+            message.Text="Imported "+incoming.Count+" operations. Add any missing servers in Overview.";Render();
+        }
+        catch(Exception e){GlassDialog.Show(this,"Could not import runbook: "+e.Message,"Import failed");}
+    }
     void DiskCleanup()
     {
+        var profiles=Card(body);Heading(profiles,"Server maintenance profiles");
+        Note(profiles,"Import a local runbook to assign operations to exact server addresses. Click a server to review or run its scripts. No imported scripts run automatically.");
+        profiles.Children.Add(Button("Import maintenance runbook",ImportMaintenanceRunbook));
+        foreach(var group in Data.CleanupScripts.Where(x=>!string.IsNullOrEmpty(x.TargetHost)).GroupBy(x=>(x.TargetHost,x.TargetPort)))
+        {
+            var server=Data.Servers.FirstOrDefault(s=>string.Equals(s.Host,group.Key.TargetHost,StringComparison.OrdinalIgnoreCase)&&s.Port==group.Key.TargetPort);
+            var row=Row();
+            if(server!=null)row.Children.Add(Button(server.Name+" · "+group.Count()+" operations",()=>OpenCleanScripts(server)));
+            else row.Children.Add(Text(group.Key.TargetHost+":"+group.Key.TargetPort+" · "+group.Count()+" operations · Add server in Overview",13,false,Gray));
+            profiles.Children.Add(row);
+            Note(profiles,string.Join(" · ",group.Select(x=>x.Title)));
+        }
         var p=Card(body);Heading(p,"Disk Cleanup · bulk actions");
         Note(p,"Select the servers to inspect or maintain. Scans may be I/O intensive. Only unused Docker build cache can be removed automatically; no arbitrary files, volumes, images or containers.");
         var controls=Row();
