@@ -697,6 +697,7 @@ public sealed class MainWindow : Window
         try
         {
             await slots.WaitAsync(closing.Token);acquired=true;
+            if(scheduleRunning&&!CanContinueSchedule()){status="Skipped";return status;}
             Result result;
             if(a=="prune")
             {
