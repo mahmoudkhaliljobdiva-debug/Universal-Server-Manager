@@ -61,7 +61,7 @@ public partial class App : Application
                 var cleanDialog=new CleanScriptsDialog(window,testStore,testStore.Data.Servers[0],(_,_)=>throw new InvalidOperationException("Smoke test must not execute scripts"));
                 cleanDialog.Close();
                 if(!window.ShowInTaskbar||window.Topmost)throw new InvalidOperationException("Main window taskbar settings incorrect");
-                if(window.WindowStyle!=WindowStyle.None||window.WindowStartupLocation!=WindowStartupLocation.CenterScreen)throw new InvalidOperationException("Glass window configuration missing");
+                if(window.WindowStyle!=WindowStyle.SingleBorderWindow||window.WindowStartupLocation!=WindowStartupLocation.CenterScreen||System.Windows.Shell.WindowChrome.GetWindowChrome(window)!=null)throw new InvalidOperationException("Native main window configuration missing");
                 if(!Resources.Contains("GlassAccent"))throw new InvalidOperationException("Glass palette missing");
                 var probe=new System.Windows.Controls.Button{Content="Smoke"};
                 var box=new System.Windows.Controls.TextBox{Text="Smoke"};
@@ -76,6 +76,14 @@ public partial class App : Application
                 AppAppearance.Apply("Dark");window.SmokeTestDropdown();
                 AppAppearance.Apply("Light");window.SmokeTestDropdown();
                 AppAppearance.Apply("System");
+                window.WindowState=WindowState.Maximized;
+                window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);window.UpdateLayout();
+                if(window.WindowState!=WindowState.Maximized||window.ActualWidth<=0||window.ActualHeight<=0)throw new InvalidOperationException("Maximized window layout failed");
+                window.WindowState=WindowState.Normal;
+                window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                window.Width=Math.Max(window.MinWidth,600);window.Height=Math.Max(window.MinHeight,400);
+                window.UpdateLayout();window.SmokeTestPages();
+                if(window.Content is not System.Windows.Controls.ScrollViewer viewport||viewport.ViewportWidth<=0||viewport.ViewportHeight<=0||viewport.ExtentWidth>viewport.ViewportWidth+2)throw new InvalidOperationException("Compact viewport layout failed");
                 window.Close(); Shutdown(0);
             }
             catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Shutdown(1); }
