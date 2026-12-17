@@ -24,7 +24,8 @@ public partial class App : Application
                 MainWindow=window;
                 window.Show();window.UpdateLayout();
                 window.SmokeTestPages();
-                if(window.Icon is null || AppAppearance.Logo.Width<=0)throw new InvalidOperationException("Logo unavailable");
+                if(window.Icon is null || AppAppearance.Logo.Width<=0||AppAppearance.ReadEmbeddedIcon().PixelWidth<32)throw new InvalidOperationException("Embedded logo unavailable");
+                ScheduleClock.SmokeTest();
                 AppAppearance.Apply("Dark");
                 if(AppAppearance.Canvas.Color.ToString()!="#FF111827")throw new InvalidOperationException("Dark palette");
                 AppAppearance.Apply("Light");
