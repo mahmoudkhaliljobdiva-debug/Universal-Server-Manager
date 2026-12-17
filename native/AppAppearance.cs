@@ -53,17 +53,52 @@ public static class AppAppearance
     public static ImageSource Logo { get; } = ReadLogo();
     static SolidColorBrush Make(string hex)=>Live(new SolidColorBrush(Parse(hex)),SolidColorBrush.ColorProperty,Parse(hex));
     static void Set(DependencyObject item,string hex)=>colors[item].Color=Parse(hex);
-    static ImageSource ReadLogo()
+    // ICO may contain PNG or classic BGRA DIB frames. Decode the actual frame format.
+    internal static BitmapSource DecodeBrandIcon(byte[] icon)
+    {
+        if(icon.Length<6||BitConverter.ToUInt16(icon,0)!=0||BitConverter.ToUInt16(icon,2)!=1)throw new InvalidDataException("Invalid ICO header.");
+        int entries=BitConverter.ToUInt16(icon,4);
+        if(entries<1||6+16*entries>icon.Length)throw new InvalidDataException("Invalid ICO directory.");
+        int index=Enumerable.Range(0,entries).OrderByDescending(i=>icon[6+i*16]==0?256:icon[6+i*16]).First();
+        int pos=6+index*16,count=BitConverter.ToInt32(icon,pos+8),offset=BitConverter.ToInt32(icon,pos+12);
+        if(offset<6+entries*16||count<8||offset>icon.Length-count)throw new InvalidDataException("Invalid ICO frame bounds.");
+        if(icon[offset]==137&&icon[offset+1]==80&&icon[offset+2]==78&&icon[offset+3]==71)
+        {
+            using var stream=new MemoryStream(icon,offset,count,false);
+            var decoder=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+            var frame=decoder.Frames[0];frame.Freeze();return frame;
+        }
+        if(count<40||BitConverter.ToInt32(icon,offset)!=40||BitConverter.ToUInt16(icon,offset+12)!=1||BitConverter.ToUInt16(icon,offset+14)!=32||BitConverter.ToInt32(icon,offset+16)!=0)
+            throw new InvalidDataException("Unsupported ICO bitmap format.");
+        int width=BitConverter.ToInt32(icon,offset+4),doubledHeight=BitConverter.ToInt32(icon,offset+8);
+        if(width is <1 or >256||doubledHeight is <2 or >512||doubledHeight%2!=0)throw new InvalidDataException("Invalid ICO dimensions.");
+        int height=doubledHeight/2,stride=width*4;
+        if(40+stride*height>count)throw new InvalidDataException("Truncated ICO bitmap.");
+        var pixels=new byte[stride*height];
+        for(int y=0;y<height;y++)Buffer.BlockCopy(icon,offset+40+(height-y-1)*stride,pixels,y*stride,stride);
+        var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,stride);bitmap.Freeze();return bitmap;
+    }
+    internal static BitmapSource ReadEmbeddedIcon()
     {
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("USM.BrandIcon")??throw new InvalidDataException("Brand icon missing.");
         using var reader=new StreamReader(resource);
-        byte[] icon=Convert.FromBase64String(reader.ReadToEnd().Trim());
-        // The generated ICO contains one PNG image. Decode that frame directly to avoid legacy icon decoder restrictions.
-        int count=BitConverter.ToInt32(icon,14), offset=BitConverter.ToInt32(icon,18);
-        using var stream=new MemoryStream(icon,offset,count,false);
-        var decoder=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
-        var frame=decoder.Frames.OrderByDescending(f=>f.PixelWidth).First();
-        frame.Freeze();return frame;
+        return DecodeBrandIcon(Convert.FromBase64String(reader.ReadToEnd().Trim()));
+    }
+    static ImageSource ReadLogo()
+    {
+        try{return ReadEmbeddedIcon();}
+        catch(Exception e)
+        {
+            // A branding error must never prevent the application from starting.
+            System.Diagnostics.Trace.TraceWarning("Application icon unavailable: "+e.Message);
+            var pixels=new byte[32*32*4];
+            for(int y=0;y<32;y++)for(int x=0;x<32;x++)
+            {
+                int i=(y*32+x)*4;bool tray=x>=5&&x<27&&(y>=7&&y<13||y>=18&&y<24);
+                pixels[i]=(byte)(tray?245:65);pixels[i+1]=(byte)(tray?239:42);pixels[i+2]=(byte)(tray?230:24);pixels[i+3]=255;
+            }
+            var fallback=BitmapSource.Create(32,32,96,96,PixelFormats.Bgra32,null,pixels,128);fallback.Freeze();return fallback;
+        }
     }
     public static string Normalize(string? mode)=>mode is "Light" or "Dark" or "System"?mode:"System";
     static bool SystemDark()
