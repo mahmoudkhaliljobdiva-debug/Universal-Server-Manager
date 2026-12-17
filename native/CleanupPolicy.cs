@@ -22,7 +22,6 @@ public static class CleanupPolicy
             "df -h\ndf -i" => "disk-inodes",
             "find /var/log -xdev -type f -name '*.log*' -mtime +30 -print" => "oldlogs",
             "docker ps" => "containers",
-            "tail -n 100 /var/local/jobdiva/log/candidate-module.log" => "candidate-logs",
             _=>null
         };
     }
