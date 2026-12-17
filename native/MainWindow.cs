@@ -466,9 +466,11 @@ public sealed class MainWindow : Window
             if(Data.CleanupScripts.Count+incoming.Count>100)throw new InvalidOperationException("Script library limit exceeded.");
             if(incoming.Count==0){message.Text="All runbook operations already exist; no changes.";return;}
             if(GlassDialog.Show(this,"Import "+incoming.Count+" local server-scoped operations? Existing scripts and server credentials are preserved. Nothing will execute.","Import maintenance runbook",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes)return;
+            var previouslyEnabled=Data.Servers.Where(s=>s.RunbookScheduleEnabled&&incoming.Any(x=>x.AppliesTo(s))).ToArray();
+            foreach(var server in previouslyEnabled)server.RunbookScheduleEnabled=false;
             Data.CleanupScripts.AddRange(incoming);
-            try{store.Save();}catch{foreach(var entry in incoming)Data.CleanupScripts.Remove(entry);throw;}
-            message.Text="Imported "+incoming.Count+" operations. Add any missing servers in Overview.";Render();
+            try{store.Save();}catch{foreach(var entry in incoming)Data.CleanupScripts.Remove(entry);foreach(var server in previouslyEnabled)server.RunbookScheduleEnabled=true;throw;}
+            message.Text="Imported "+incoming.Count+" operations. Reauthorize affected schedules and add missing servers in Overview.";Render();
         }
         catch(Exception e){GlassDialog.Show(this,"Could not import runbook: "+e.Message,"Import failed");}
     }
