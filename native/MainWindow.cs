@@ -12,7 +12,10 @@ public sealed class MainWindow : Window
     readonly IServerAdapter adapter = new LinuxAdapter();
     readonly StackPanel body = new();
     readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMinutes(15) };
+    readonly DispatcherTimer timer = new() { Interval = ScheduleClock.Heartbeat };
+    readonly ScheduleClock scheduleClock=new();
+    bool powerEventsAttached;
+    int activeCycleGeneration;
     readonly CancellationTokenSource closing = new();
     readonly HashSet<string> running = new();
     readonly SemaphoreSlim slots = new(5);
@@ -69,11 +72,16 @@ public sealed class MainWindow : Window
         header.Children.Add(new Border{Background=AppAppearance.Surface,BorderBrush=BorderColor,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(5),Child=nav,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,18,0,8)});
         message.Foreground = Amber; message.TextAlignment=TextAlignment.Center;message.Margin=new Thickness(0,2,0,0);header.Children.Add(message);
         body.Margin=new Thickness(28,0,28,24);body.HorizontalAlignment=HorizontalAlignment.Stretch;root.Children.Add(body);
-        timer.Tick += async (_,_) => await RefreshAll(true);
-        Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start(); timer.Interval=TimeSpan.FromMinutes(Math.Clamp(Data.ScheduleMinutes,1,1440));if(Data.ScheduleEnabled)timer.Start(); await CheckUpdate(false); };
+        timer.Tick += async (_,_) => {
+            var now=DateTimeOffset.UtcNow;scheduleClock.Observe(now,scheduleRunning);
+            if(scheduleClock.IsDue(now))await RefreshAll(true);
+        };
+        Loaded += async (_,_) => { if(smokeMode)return; appearanceTimer.Start(); updateTimer.Start();
+            Microsoft.Win32.SystemEvents.PowerModeChanged+=PowerModeChanged;powerEventsAttached=true;
+            scheduleClock.Reset(DateTimeOffset.UtcNow,Data.ScheduleMinutes);if(Data.ScheduleEnabled)timer.Start();await CheckUpdate(false); };
         appearanceTimer.Tick += (_,_) => { if(Data.Theme=="System" && AppAppearance.Apply(Data.Theme)) RefreshThemeButtons(); };
         updateTimer.Tick += async (_,_) => await CheckUpdate(false);
-        Closed += (_,_) => { timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
+        Closed += (_,_) => { if(powerEventsAttached){Microsoft.Win32.SystemEvents.PowerModeChanged-=PowerModeChanged;powerEventsAttached=false;}timer.Stop(); updateTimer.Stop(); appearanceTimer.Stop(); closing.Cancel(); };
         SizeChanged+=(_,_)=>{
             bool compact=ActualWidth<780;
             header.Margin=compact?new Thickness(12,10,12,10):new Thickness(28,10,28,14);
@@ -517,6 +525,32 @@ public sealed class MainWindow : Window
         policy.Children.Add(Button(timer.IsEnabled?"Stop schedule":"Start schedule",ToggleSchedule));
         var output=Card(body);Heading(output,"Last operation output");Output(output,lastOutput);
     }
+    void PowerModeChanged(object sender,Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if(e.Mode!=Microsoft.Win32.PowerModes.Suspend&&e.Mode!=Microsoft.Win32.PowerModes.Resume)return;
+        void Apply()
+        {
+            if(closing.IsCancellationRequested)return;
+            var now=DateTimeOffset.UtcNow;
+            if(e.Mode==Microsoft.Win32.PowerModes.Suspend)
+            {
+                scheduleClock.Suspend(now,scheduleRunning);
+                scheduleStatus="Paused for Windows sleep";
+            }
+            else
+            {
+                scheduleClock.Resume(now);
+                scheduleStatus="Resumed · waiting for network reconnect";
+            }
+            if(page=="Schedules")Render();
+        }
+        if(Dispatcher.CheckAccess())Apply();else Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,new Action(Apply));
+    }
+    bool CanContinueSchedule()
+    {
+        var now=DateTimeOffset.UtcNow;scheduleClock.Observe(now,scheduleRunning);
+        return timer.IsEnabled&&!closing.IsCancellationRequested&&scheduleClock.CanContinue(activeCycleGeneration,now);
+    }
     void ToggleSchedule()
     {
         if(installingUpdate)return;
@@ -525,7 +559,7 @@ public sealed class MainWindow : Window
         bool previous=Data.ScheduleEnabled;Data.ScheduleEnabled=enable;
         try{store.Save();}
         catch{Data.ScheduleEnabled=previous;message.Text="Could not save schedule state.";return;}
-        if(enable){timer.Interval=TimeSpan.FromMinutes(Math.Clamp(Data.ScheduleMinutes,1,1440));timer.Start();}
+        if(enable){scheduleClock.Reset(DateTimeOffset.UtcNow,Data.ScheduleMinutes);timer.Start();}
         else timer.Stop();
         Render();
     }
@@ -569,6 +603,12 @@ public sealed class MainWindow : Window
     async Task RefreshAll(bool scheduled=false)
     {
         if(refreshing||bulkRunning||installingUpdate||editingServer||cleanDialogOpen||running.Count>0)return;
+        if(scheduled)
+        {
+            var now=DateTimeOffset.UtcNow;scheduleClock.Observe(now,false);
+            activeCycleGeneration=scheduleClock.Generation;
+            if(!CanContinueSchedule())return;
+        }
         refreshing=true;scheduleRunning=scheduled;
         try
         {
@@ -577,16 +617,21 @@ public sealed class MainWindow : Window
             scheduleDone=0;scheduleTotal=servers.Length;scheduleStatus="Checking servers sequentially";Render();
             foreach(var s in servers)
             {
-                if(!timer.IsEnabled||closing.IsCancellationRequested)break;
+                if(!CanContinueSchedule())break;
                 if(!Data.Servers.Contains(s))continue;
                 scheduleStatus="Checking "+s.Name;Render();
                 string health=await Run(s,"health",true);
-                if(health=="Completed"&&timer.IsEnabled&&CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow,Data.Critical))
+                if(health=="Completed"&&CanContinueSchedule()&&CleanupPolicy.Eligible(s,DateTimeOffset.UtcNow,Data.Critical))
                     await RunScheduledProfile(s);
                 else if(health!="Completed")scheduleStatus=s.Name+" · Health check failed";
                 scheduleDone++;Render();
             }
-            scheduleStatus=timer.IsEnabled?"Cycle finished · "+DateTimeOffset.Now.ToString("g"):"Schedule stopped";
+            if(CanContinueSchedule())
+            {
+                scheduleClock.Complete(activeCycleGeneration,DateTimeOffset.UtcNow,Data.ScheduleMinutes);
+                scheduleStatus="Cycle finished · "+DateTimeOffset.Now.ToString("g");
+            }
+            else scheduleStatus=timer.IsEnabled?"Interrupted · fresh check after resume":"Schedule stopped";
         }
         finally{scheduleRunning=false;refreshing=false;Render();}
     }
@@ -604,16 +649,18 @@ public sealed class MainWindow : Window
         {
             foreach(var script in scripts)
             {
-                if(!timer.IsEnabled||closing.IsCancellationRequested||!Data.Servers.Contains(s)||!s.RunbookScheduleEnabled||s.Status!="Connected"||s.Disk is null||s.Disk<critical)break;
+                if(!CanContinueSchedule()||!Data.Servers.Contains(s)||!s.RunbookScheduleEnabled||s.Status!="Connected"||s.Disk is null||s.Disk<critical)break;
                 string status="Failed",output="";bool acquired=false;
                 try
                 {
                     scheduleStatus=s.Name+" · "+script.Title;Render();
                     await slots.WaitAsync(closing.Token);acquired=true;
+                    if(!CanContinueSchedule()){status="Skipped";break;}
                     var before=await adapter.ExecuteAsync(s,"health",closing.Token);ApplyHealth(s,before);output="BEFORE HEALTH\n"+before.Output;
-                    if(before.ExitCode!=0||s.Status!="Connected"||s.Disk is null||s.Disk<critical||!timer.IsEnabled){status="Skipped";break;}
+                    if(before.ExitCode!=0||s.Status!="Connected"||s.Disk is null||s.Disk<critical||!CanContinueSchedule()){status="Skipped";break;}
                     var result=await linux.ExecuteScheduledActionAsync(s,script,critical,closing.Token);
                     output+="\nOPERATION\n"+result.Output;
+                    if(!CanContinueSchedule()){status="Interrupted";output+="\nPost-check deferred after sleep/stop; remote result must be verified.";break;}
                     var after=await adapter.ExecuteAsync(s,"health",closing.Token);ApplyHealth(s,after);output+="\nAFTER HEALTH\n"+after.Output;
                     status=result.ExitCode==0&&after.ExitCode==0?(result.Output.Contains("USM_AUTO_SKIPPED:")?"Skipped":"Completed"):"Failed";
                 }
@@ -688,12 +735,13 @@ public sealed class MainWindow : Window
     void Schedules()
     {
         var p=Card(body);Heading(p,"Sequential maintenance schedule");
-        var state=Text(timer.IsEnabled?"● Active":"○ Paused",16,true,timer.IsEnabled?Green:Gray);p.Children.Add(state);
+        var state=Text(timer.IsEnabled?(scheduleClock.Suspended?"○ Sleeping":"● Active"):"○ Paused",16,true,timer.IsEnabled?Green:Gray);p.Children.Add(state);
         Note(p,"Critical disk threshold: "+Data.Critical+"% · Interval: "+Math.Clamp(Data.ScheduleMinutes,1,1440)+" minutes · 24-hour cooldown");
         var controls=new WrapPanel();controls.Children.Add(Button(timer.IsEnabled?"Stop schedule":"Start schedule",ToggleSchedule));
         var now=AsyncButton("Run cycle now",()=>RefreshAll(true));now.IsEnabled=timer.IsEnabled&&!refreshing;controls.Children.Add(now);
         controls.Children.Add(Button("Import runbook",ImportMaintenanceRunbook));p.Children.Add(controls);
         p.Children.Add(Text(scheduleStatus,13,true));
+        if(timer.IsEnabled)Note(p,"Next cycle: "+scheduleClock.NextDue.ToLocalTime().ToString("g")+" (while awake; missed cycles coalesce after resume).");
         if(scheduleTotal>0)p.Children.Add(new ProgressBar{Minimum=0,Maximum=scheduleTotal,Value=scheduleDone,Height=9,Margin=new Thickness(0,12,0,4)});
         Note(p,"Checks each server, runs its recognized operations only at or above the critical disk setting, rechecks disk, then moves to the next server. No concurrent scheduled servers. Stops scheduling a server once disk falls below critical or an operation fails.");
         foreach(var s in Data.Servers)
@@ -704,7 +752,7 @@ public sealed class MainWindow : Window
             foreach(var script in Data.CleanupScripts.Where(x=>!string.IsNullOrEmpty(x.TargetHost)&&x.AppliesTo(s)))
                 Note(p,(CleanupPolicy.ScheduledAction(script,s)!=null?"Scheduled eligible · ":"Manual only · ")+script.Title);
         }
-        Note(p,"Production, registry garbage collection, remote sourced scripts and reference-only entries are not executed automatically. App and network must stay available. Stop prevents new operations; an already running remote command may finish.");
+        Note(p,"Production, registry garbage collection, remote sourced scripts and reference-only entries are not executed automatically. Works while minimized or the screen is off if Windows is awake. Sleep and hibernation pause the schedule; after wake one missed cycle is checked after a 30-second reconnect delay. Never forces Windows awake. Stop prevents new operations; a remote command already running may finish.");
     }
     void History()
     {
@@ -718,7 +766,7 @@ public sealed class MainWindow : Window
         var appearance=Card(body);Heading(appearance,"Appearance");themeButtons.Clear();
         var themeRow=new WrapPanel();foreach(var mode in new[]{"Light","Dark","System"}){var b=Button(mode,()=>SelectTheme(mode));themeButtons[mode]=b;themeRow.Children.Add(b);}appearance.Children.Add(themeRow);RefreshThemeButtons();
         var p=Card(body);Heading(p,"Health thresholds");var warn=Field(p,"Warning (%)",Data.Warning.ToString());var crit=Field(p,"Critical (%)",Data.Critical.ToString());var interval=Field(p,"Schedule interval (minutes)",Math.Clamp(Data.ScheduleMinutes,1,1440).ToString());
-        p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}if(refreshing){message.Text="Wait for the current cycle before changing thresholds.";return;}if(!int.TryParse(interval.Text,out int minutes)||minutes is <1 or >1440){message.Text="Interval must be 1–1440 minutes.";return;}Data.Warning=a;Data.Critical=b;Data.ScheduleMinutes=minutes;timer.Interval=TimeSpan.FromMinutes(minutes);Save();message.Text="Settings saved.";}));
+        p.Children.Add(Button("Save settings",()=>{if(!int.TryParse(warn.Text,out int a)||!int.TryParse(crit.Text,out int b)||a<1||a>=b||b>100){message.Text="Thresholds must satisfy 1 ≤ warning < critical ≤ 100.";return;}if(refreshing){message.Text="Wait for the current cycle before changing thresholds.";return;}if(!int.TryParse(interval.Text,out int minutes)||minutes is <1 or >1440){message.Text="Interval must be 1–1440 minutes.";return;}Data.Warning=a;Data.Critical=b;Data.ScheduleMinutes=minutes;scheduleClock.Reset(DateTimeOffset.UtcNow,minutes);Save();message.Text="Settings saved.";}));
         Note(p,"Linux adapter available. Windows, databases, Kubernetes, and other adapters planned.");
         var updates=Card(body);Heading(updates,"Application updates");Note(updates,"Current version: "+Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)+". Updates are checked at startup and every 30 minutes. Public releases download without an account or access token. Downloads and installation take place inside the application. Local server settings are preserved.");
         updates.Children.Add(AsyncButton("Check for updates",UpdateClicked));
