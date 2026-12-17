@@ -16,7 +16,8 @@ public sealed class Server
     public string Elevation { get; set; } = "None";
     public string ElevationUser { get; set; } = "root";
     public bool ElevateMonitoring { get; set; }
-    public bool AutoCleanup { get; set; }
+    public bool AutoCleanup { get; set; } // Legacy policy; not used by the runbook scheduler.
+    public bool RunbookScheduleEnabled { get; set; }
     public DateTimeOffset? LastAutoCleanupAttempt { get; set; }
     public int? Disk { get; set; }
     public int? Inodes { get; set; }
@@ -43,6 +44,8 @@ public sealed class State
     public List<Entry> History { get; set; } = new();
     public int Warning { get; set; } = 75;
     public int Critical { get; set; } = 85;
+    public bool ScheduleEnabled { get; set; }
+    public int ScheduleMinutes { get; set; } = 15;
 }
 public sealed class StateStore
 {
