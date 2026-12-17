@@ -177,7 +177,7 @@ internal sealed class CleanScriptsDialog : Window
         if(script.ReviewOnly){notice.Text="Reference only: complete the prerequisites manually. This entry cannot execute.";return;}
         bool privileged=elevate.IsChecked==true;
         if(script.RequiresElevation&&(!privileged||server.Elevation=="None")){notice.Text="This script requires configured privilege escalation. Configure it on the server and select the checkbox.";return;}
-        if(GlassDialog.Show(this,"Run “"+script.Title+"” on "+server.Name+" ("+server.Host+") as "+(privileged?server.ElevationUser:server.User)+"? The displayed script may permanently alter or delete data. Confirm you have reviewed it and are authorized to run it.","Run cleanup script",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+        if(GlassDialog.Show(this,"Run “"+script.Title+"” on "+server.Name+" ("+server.Host+") as "+(privileged?server.ElevationUser:server.User)+"? The displayed script may permanently alter or delete data. Confirm you have reviewed it, satisfied its prerequisites, and are authorized to run it.\n\n"+script.Notes,"Run cleanup script",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         busy=true;editor.IsEnabled=false;library.IsEnabled=false;notice.Text="Running on "+server.Name+"…";output.Clear();
         try{output.Text=await execute(script,privileged);notice.Text="Execution finished. See output and History for the result.";}
         catch(Exception e){notice.Text="Execution failed.";output.Text=e.Message;}
