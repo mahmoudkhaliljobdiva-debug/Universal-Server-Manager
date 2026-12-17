@@ -138,8 +138,9 @@ internal sealed class CleanScriptsDialog : Window
             if(old==null&&store.Data.CleanupScripts.Count>=100)throw new InvalidOperationException("The library supports up to 100 scripts.");
             var index=old==null?-1:store.Data.CleanupScripts.IndexOf(old);
             if(index<0)store.Data.CleanupScripts.Add(script);else store.Data.CleanupScripts[index]=script;
+            var enabled=store.Data.Servers.Where(s=>s.RunbookScheduleEnabled&&script.AppliesTo(s)).ToArray();foreach(var s in enabled)s.RunbookScheduleEnabled=false;
             try{store.Save();}
-            catch{if(index<0)store.Data.CleanupScripts.Remove(script);else store.Data.CleanupScripts[index]=old!;throw;}
+            catch{if(index<0)store.Data.CleanupScripts.Remove(script);else store.Data.CleanupScripts[index]=old!;foreach(var s in enabled)s.RunbookScheduleEnabled=true;throw;}
             selected=script.Id;titleField.Text=script.Title;bodyField.Text=script.Body;RenderLibrary();notice.Text="Saved locally. "+script.Notes;return true;
         }
         catch(Exception e){notice.Text=e.Message;return false;}
@@ -164,8 +165,9 @@ internal sealed class CleanScriptsDialog : Window
         }
         if(added.Count==0){notice.Text="No valid scripts imported. Use UTF-8 Bash text (up to 8 KiB).";return;}
         store.Data.CleanupScripts.AddRange(added);
+        var enabled=store.Data.Servers.Where(s=>s.RunbookScheduleEnabled&&added.Any(x=>x.AppliesTo(s))).ToArray();foreach(var s in enabled)s.RunbookScheduleEnabled=false;
         try{store.Save();}
-        catch{foreach(var script in added)store.Data.CleanupScripts.Remove(script);notice.Text="Unable to save imported scripts.";return;}
+        catch{foreach(var script in added)store.Data.CleanupScripts.Remove(script);foreach(var s in enabled)s.RunbookScheduleEnabled=true;notice.Text="Unable to save imported scripts.";return;}
         Load(added[0]);RenderLibrary();notice.Text=$"Imported {added.Count} script(s). Skipped {rejected}. Nothing has been executed.";
     }
     void Delete()
