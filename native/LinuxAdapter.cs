@@ -20,6 +20,9 @@ public sealed class LinuxAdapter : IServerAdapter
     {
         ["health"] = "LC_ALL=C df -P -k && printf '\\n__INODES__\\n' && LC_ALL=C df -P -i && printf '\\n__MEMORY__\\n' && LC_ALL=C free -k",
         ["disk"] = "LC_ALL=C df -h",
+        ["disk-inodes"] = "LC_ALL=C df -h && LC_ALL=C df -i",
+        ["containers"] = "docker --host unix:///var/run/docker.sock ps",
+        ["candidate-logs"] = "tail -n 100 /var/local/jobdiva/log/candidate-module.log",
         ["scan"] = "LC_ALL=C df -h; printf '\\nLargest directories on root filesystem (KiB)\\n'; LC_ALL=C du -x -k --max-depth=1 / 2>/dev/null | sort -nr | head -20",
         ["oldlogs"] = "LC_ALL=C find /var/log -xdev -type f -name '*.log*' -mtime +30 -printf '%s %p\\n' | sort -nr | head -100",
         ["dockerfs"] = "root=$(docker --host unix:///var/run/docker.sock info --format '{{.DockerRootDir}}') && test -n \"$root\" && LC_ALL=C df -P -k -- \"$root\"",
@@ -42,9 +45,19 @@ public sealed class LinuxAdapter : IServerAdapter
         (string.IsNullOrEmpty(s.HostFingerprint)||Regex.IsMatch(s.HostFingerprint,@"\A(?:SHA256:)?[A-Za-z0-9+/]{43}\z"));
     public Task<Result> ExecuteAsync(Server s, string action, CancellationToken ct)
     {
+        if(action=="autoprune")throw new ArgumentException("Scheduled cleanup requires a critical threshold.");
         if (!Valid(s) || !Commands.TryGetValue(action, out var command))
             throw new ArgumentException("Invalid server or operation");
         bool elevate=s.Elevation!="None" && (s.ElevateMonitoring || action is "docker" or "logs" or "journal" or "prune" or "scan" or "oldlogs" or "dockerfs" or "autoprune");
+        return ExecuteCommandAsync(s,command,elevate,ct);
+    }
+    internal Task<Result> ExecuteScheduledActionAsync(Server s,CleanupScript script,int critical,CancellationToken ct)
+    {
+        if(!Valid(s)||critical is <1 or >100)throw new ArgumentException("Invalid server or threshold.");
+        var action=CleanupPolicy.ScheduledAction(script,s)??throw new InvalidOperationException("Operation is manual only.");
+        string command=Commands[action];
+        if(action=="autoprune")command=command.Replace("-ge 80","-ge "+critical.ToString(System.Globalization.CultureInfo.InvariantCulture)).Replace("below 80%%","below "+critical.ToString(System.Globalization.CultureInfo.InvariantCulture)+"%%");
+        bool elevate=script.RequiresElevation||s.ElevateMonitoring&&s.Elevation!="None";
         return ExecuteCommandAsync(s,command,elevate,ct);
     }
     // This path is called only by the manual script runner, never the scheduler.
