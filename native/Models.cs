@@ -24,7 +24,15 @@ public sealed class Server
     public string Status { get; set; } = "Not checked";
     public string Last { get; set; } = "";
 }
-public sealed record CleanupScript(string Id,string Title,string Body);
+public sealed record CleanupScript(string Id,string Title,string Body)
+{
+    public string TargetHost { get; init; } = "";
+    public int TargetPort { get; init; } = 22;
+    public string Notes { get; init; } = "";
+    public bool RequiresElevation { get; init; }
+    public bool ReviewOnly { get; init; }
+    public bool AppliesTo(Server s)=>string.IsNullOrEmpty(TargetHost)||(string.Equals(TargetHost,s.Host,StringComparison.OrdinalIgnoreCase)&&TargetPort==s.Port);
+}
 public sealed record Entry(string Time, string Server, string Action, string Status, string Output);
 public sealed class State
 {
