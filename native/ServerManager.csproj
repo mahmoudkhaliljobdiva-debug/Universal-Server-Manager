@@ -6,6 +6,7 @@
     <AssemblyName>ServerManager</AssemblyName>
     <RootNamespace>UniversalServerManager</RootNamespace>
     <Version>0.2.15</Version>
+    <!-- Retry unpublished version after icon and power handling fixes. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
