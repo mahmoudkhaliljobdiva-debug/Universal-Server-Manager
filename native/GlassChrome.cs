@@ -83,8 +83,6 @@ public static class GlassChrome
         titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(sideWidth)});
         titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         titleBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(sideWidth)});
-        var mark=new Image{Source=AppAppearance.Logo,Width=20,Height=20,Margin=new Thickness(9,0,12,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false};
-        titleBar.Children.Add(mark);
         var title=new TextBlock{Text=window.Title,FontSize=12,FontWeight=FontWeights.SemiBold,Foreground=AppAppearance.Muted,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,IsHitTestVisible=false};
         Grid.SetColumn(title,1);titleBar.Children.Add(title);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
