@@ -57,7 +57,7 @@ internal sealed class CleanScriptsDialog : Window
         var header=new StackPanel{Margin=new Thickness(0,0,0,14)};
         header.Children.Add(Label("Cleanup scripts",24,true));
         header.Children.Add(Label(server.Name+" · "+server.Host+" · "+server.User,13));
-        header.Children.Add(Label("Local library · Click a title to edit. Only run scripts you have reviewed and are authorized to execute.",12));
+        header.Children.Add(Label("Server-specific library · Click a title to edit. Older shared scripts remain visible; new scripts are restricted to this host.",12));
         DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var layout=new Grid();
         layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(220)});
@@ -83,8 +83,7 @@ internal sealed class CleanScriptsDialog : Window
         editor.Children.Add(Label("Execution output",12));editor.Children.Add(output);
         root.Children.Add(layout);GlassChrome.Attach(this,root);
         Closing+=(_,e)=>{if(busy){e.Cancel=true;return;}if(!CanDiscard())e.Cancel=true;};
-        if(store.Data.CleanupScripts.Count>0)Load(store.Data.CleanupScripts[0]);
-        else Load(null);
+        Load(Available().FirstOrDefault());
         RenderLibrary();
     }
     static TextBlock Label(string text,double size,bool bold=false)=>new(){Text=text,FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,Foreground=bold?AppAppearance.Ink:AppAppearance.Muted,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,5)};
@@ -92,7 +91,8 @@ internal sealed class CleanScriptsDialog : Window
     {
         var b=new Button{Content=title,Margin=new Thickness(0,0,6,6)};b.Click+=(_,_)=>click();return b;
     }
-    CleanupScript? Current()=>store.Data.CleanupScripts.FirstOrDefault(s=>s.Id==selected);
+    IEnumerable<CleanupScript> Available()=>store.Data.CleanupScripts.Where(s=>s.AppliesTo(server));
+    CleanupScript? Current()=>Available().FirstOrDefault(s=>s.Id==selected);
     bool Dirty()
     {
         var old=Current();return titleField.Text!=(old?.Title??"")||bodyField.Text.Replace("\r\n","\n")!=(old?.Body??"");
@@ -106,14 +106,14 @@ internal sealed class CleanScriptsDialog : Window
     void Load(CleanupScript? script)
     {
         selected=script?.Id;titleField.Text=script?.Title??"";bodyField.Text=script?.Body??"";
-        elevate.IsChecked=false;output.Clear();
-        notice.Text=script==null?"Upload a .sh or .txt file, or enter your first script here.":"Edit and save this script, then run it on the selected server.";
+        elevate.IsChecked=script?.RequiresElevation==true&&server.Elevation!="None";output.Clear();
+        notice.Text=script==null?"Upload a .sh or .txt file, or enter your first script here.":(script.ReviewOnly?"Reference only. ":"")+(script.TargetHost.Length>0?"Restricted to "+script.TargetHost+":"+script.TargetPort+". ":"")+script.Notes;
     }
     void RenderLibrary()
     {
         library.Children.Clear();
-        if(store.Data.CleanupScripts.Count==0)library.Children.Add(Label("No scripts yet",13));
-        foreach(var script in store.Data.CleanupScripts)
+        if(!Available().Any())library.Children.Add(Label("No scripts for this server yet",13));
+        foreach(var script in Available())
         {
             var b=ActionButton(script.Title,()=>Choose(script));b.HorizontalContentAlignment=HorizontalAlignment.Left;b.ToolTip="Edit "+script.Title;
             if(script.Id==selected)b.Background=AppAppearance.Selected;
@@ -126,13 +126,14 @@ internal sealed class CleanScriptsDialog : Window
         if(busy)return false;
         try
         {
-            var old=Current();var script=CleanupScriptRules.Create(titleField.Text,bodyField.Text,old?.Id);
+            var old=Current();var draft=CleanupScriptRules.Create(titleField.Text,bodyField.Text,old?.Id);
+            var script=old==null?draft with{TargetHost=server.Host,TargetPort=server.Port}:old with{Title=draft.Title,Body=draft.Body};
             if(old==null&&store.Data.CleanupScripts.Count>=100)throw new InvalidOperationException("The library supports up to 100 scripts.");
             var index=old==null?-1:store.Data.CleanupScripts.IndexOf(old);
             if(index<0)store.Data.CleanupScripts.Add(script);else store.Data.CleanupScripts[index]=script;
             try{store.Save();}
             catch{if(index<0)store.Data.CleanupScripts.Remove(script);else store.Data.CleanupScripts[index]=old!;throw;}
-            selected=script.Id;titleField.Text=script.Title;bodyField.Text=script.Body;RenderLibrary();notice.Text="Saved locally.";return true;
+            selected=script.Id;titleField.Text=script.Title;bodyField.Text=script.Body;RenderLibrary();notice.Text="Saved locally. "+script.Notes;return true;
         }
         catch(Exception e){notice.Text=e.Message;return false;}
     }
@@ -150,7 +151,7 @@ internal sealed class CleanScriptsDialog : Window
                 using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
                 if(stream.Length>CleanupScriptRules.MaxBytes+3)throw new InvalidDataException();
                 using var reader=new StreamReader(stream,new UTF8Encoding(false,true),detectEncodingFromByteOrderMarks:false);
-                added.Add(CleanupScriptRules.Create(Path.GetFileNameWithoutExtension(path),reader.ReadToEnd()));
+                added.Add(CleanupScriptRules.Create(Path.GetFileNameWithoutExtension(path),reader.ReadToEnd()) with{TargetHost=server.Host,TargetPort=server.Port});
             }
             catch{rejected++;}
         }
@@ -166,14 +167,16 @@ internal sealed class CleanScriptsDialog : Window
         if(GlassDialog.Show(this,"Delete the locally saved script “"+script.Title+"” and discard any edits?","Delete script",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         int index=store.Data.CleanupScripts.IndexOf(script);store.Data.CleanupScripts.RemoveAt(index);
         try{store.Save();}catch{store.Data.CleanupScripts.Insert(index,script);notice.Text="Unable to delete script.";return;}
-        Load(store.Data.CleanupScripts.FirstOrDefault());RenderLibrary();
+        Load(Available().FirstOrDefault());RenderLibrary();
     }
     async Task Run()
     {
         if(busy)return;
         var script=Current();
         if(script==null||Dirty()){notice.Text="Save the script and review its contents before running.";return;}
+        if(script.ReviewOnly){notice.Text="Reference only: complete the prerequisites manually. This entry cannot execute.";return;}
         bool privileged=elevate.IsChecked==true;
+        if(script.RequiresElevation&&(!privileged||server.Elevation=="None")){notice.Text="This script requires configured privilege escalation. Configure it on the server and select the checkbox.";return;}
         if(GlassDialog.Show(this,"Run “"+script.Title+"” on "+server.Name+" ("+server.Host+") as "+(privileged?server.ElevationUser:server.User)+"? The displayed script may permanently alter or delete data. Confirm you have reviewed it and are authorized to run it.","Run cleanup script",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
         busy=true;editor.IsEnabled=false;library.IsEnabled=false;notice.Text="Running on "+server.Name+"…";output.Clear();
         try{output.Text=await execute(script,privileged);notice.Text="Execution finished. See output and History for the result.";}
