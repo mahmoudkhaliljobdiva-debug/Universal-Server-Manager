@@ -13,6 +13,28 @@ public static class GlassChrome
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativePoint { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect { public int Left,Top,Right,Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MinMaxInfo { public NativePoint Reserved,MaxSize,MaxPosition,MinTrackSize,MaxTrackSize; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size; public NativeRect Monitor,Work; public uint Flags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
+    [DllImport("user32.dll",CharSet=CharSet.Auto)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+    static IntPtr WorkAreaHook(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled)
+    {
+        if(msg!=0x0024||lParam==IntPtr.Zero)return IntPtr.Zero;
+        var monitor=MonitorFromWindow(hwnd,2);
+        var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
+        if(monitor==IntPtr.Zero||!GetMonitorInfo(monitor,ref info))return IntPtr.Zero;
+        var bounds=Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        bounds.MaxPosition=new NativePoint{X=info.Work.Left-info.Monitor.Left,Y=info.Work.Top-info.Monitor.Top};
+        bounds.MaxSize=new NativePoint{X=info.Work.Right-info.Work.Left,Y=info.Work.Bottom-info.Work.Top};
+        Marshal.StructureToPtr(bounds,lParam,false);
+        handled=true;return IntPtr.Zero;
+    }
     public static void Attach(Window window,UIElement content,bool main=false)
     {
         window.WindowStyle=WindowStyle.None;
@@ -23,10 +45,12 @@ public static class GlassChrome
         window.UseLayoutRounding=true;
         window.SnapsToDevicePixels=true;
         if(!main){window.ResizeMode=ResizeMode.NoResize;window.ShowInTaskbar=false;}
+        else{window.ShowInTaskbar=true;window.Topmost=false;window.ResizeMode=ResizeMode.CanResize;}
         WindowChrome.SetWindowChrome(window,new WindowChrome{
             CaptionHeight=0,ResizeBorderThickness=new Thickness(main?6:0),GlassFrameThickness=new Thickness(0),
             CornerRadius=new CornerRadius(24),UseAeroCaptionButtons=false});
         window.SourceInitialized+=(_,_)=>{
+            if(main&&PresentationSource.FromVisual(window) is HwndSource source)source.AddHook(WorkAreaHook);
             try{int rounded=2;DwmSetWindowAttribute(new WindowInteropHelper(window).Handle,33,ref rounded,sizeof(int));}
             catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
         };
